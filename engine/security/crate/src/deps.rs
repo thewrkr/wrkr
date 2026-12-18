@@ -280,6 +280,7 @@ fn osv_fixture(dir: &Path, deps: &[Dep]) -> (Vec<Vec<String>>, HashMap<String, V
 }
 
 fn client() -> Option<reqwest::blocking::Client> {
+    crate::install_crypto();
     reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(30)).user_agent("wrkr-security").build().ok()
 }
 

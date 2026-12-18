@@ -29,7 +29,16 @@ clap = { version = "4.5.60", features = ["derive", "env"] }
 regex = "1.11.1"
 toml = "1.0.3"
 rayon = "1.10"
-reqwest = { version = "0.13.2", features = ["blocking", "json"] }
+
+# HTTP client for the deps.dev license/vuln lookups and the PR fetch — public HTTPS APIs only.
+# rustls with the ring provider and the bundled webpki (Mozilla) roots, on every target. This avoids
+# aws-lc-sys (C/asm) and the OS-native certificate verifiers (Security.framework on macOS), so the
+# release binaries — including the two apple-darwin ones — cross-compile cleanly on Linux with
+# cargo-zigbuild and need no platform runners. ring is installed as the process-default crypto
+# provider in main(). Bundled roots are fine for these public endpoints, and a failed lookup already
+# degrades gracefully.
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "charset", "http2", "rustls-tls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [dev-dependencies]
 tempfile = "3"

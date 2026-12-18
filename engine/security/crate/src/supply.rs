@@ -99,6 +99,7 @@ pub fn licenses(root: &Path, files: &[PathBuf], deps: &[Dep], offline: bool) -> 
     }
     let cache = crate::deps::cache_root().join("depsdev");
     let _ = std::fs::create_dir_all(&cache);
+    crate::install_crypto();
     let Some(c) = reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(20)).user_agent("wrkr-security").build().ok() else { return local };
     deps.par_iter()
         .zip(local.into_par_iter())

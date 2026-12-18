@@ -53,6 +53,7 @@ pub fn diff(root: &Path, arg: &str) -> anyhow::Result<(String, PrRef)> {
     let token = ["GITHUB_TOKEN", "GH_TOKEN", "WRKR_GIT_TOKEN"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()));
     let api = std::env::var("GITHUB_API_URL").unwrap_or_else(|_| "https://api.github.com".into());
     let url = format!("{}/repos/{}/pulls/{}", api.trim_end_matches('/'), repo, r.number);
+    crate::install_crypto();
     let client = reqwest::blocking::Client::builder().user_agent(concat!("wrkr-security/", env!("CARGO_PKG_VERSION"))).build()?;
     let mut req = client.get(&url).header("accept", "application/vnd.github.v3.diff");
     if let Some(t) = token {

@@ -33,6 +33,25 @@ use taint::{Analyzer, Hit, Part, Program, SourceFile, Src};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Install ring as the process-default rustls `CryptoProvider`.
+///
+/// The HTTP client (reqwest with rustls + webpki roots) has no provider
+/// compiled in, so the first client build would panic without this. Idempotent
+/// and cheap after the first call; every client builder calls it first, so it
+/// holds whether the engine runs as the binary or is used as a library.
+pub fn install_crypto() {
+    use std::sync::Once;
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        // ring, chosen so the release binaries cross-compile with no C/asm toolchain.
+        // `default_provider` is deprecated only for lacking post-quantum suites, which
+        // these public-API HTTPS calls do not need.
+        #[allow(deprecated)]
+        let provider = rustls::crypto::ring::default_provider();
+        let _ = provider.install_default();
+    });
+}
+
 #[derive(Debug, Clone)]
 pub struct Options {
     pub root: PathBuf,

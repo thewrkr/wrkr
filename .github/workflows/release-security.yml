@@ -5,9 +5,10 @@
 # pulls in through its optionalDependencies. There is no standalone @thewrkr/security package.
 #
 # Runs only when started by hand (Actions → Release security → Run workflow) or by a
-# `security-v*` tag. Standard GitHub-hosted runners only (no larger/paid runners).
-# Both Linux targets are built on one x64 runner with cargo-zigbuild (static musl binaries,
-# no arm64 runner needed); the arm64 binary is smoke-tested under QEMU.
+# `security-v*` tag. Standard GitHub-hosted x64 runners only (no macOS or larger/paid runners):
+# the two Linux targets and the two macOS targets are all cross-compiled on Linux x64 with
+# cargo-zigbuild (static musl for Linux; Mach-O for macOS, verified with `file`), and Windows on
+# its own x64 runner. The linux-arm64 binary is smoke-tested under QEMU.
 # Provenance needs a public repository and the NPM_TOKEN secret; until then leave
 # `publish` off and the last job runs `npm publish --dry-run`.
 name: Release security
@@ -38,8 +39,8 @@ jobs:
         include:
           - { key: linux-x64, os: ubuntu-latest, target: x86_64-unknown-linux-musl, exe: wrkr-security, zig: true }
           - { key: linux-arm64, os: ubuntu-latest, target: aarch64-unknown-linux-musl, exe: wrkr-security, zig: true }
-          - { key: darwin-arm64, os: macos-latest, target: aarch64-apple-darwin, exe: wrkr-security }
-          - { key: darwin-x64, os: macos-latest, target: x86_64-apple-darwin, exe: wrkr-security }
+          - { key: darwin-arm64, os: ubuntu-latest, target: aarch64-apple-darwin, exe: wrkr-security, zig: true }
+          - { key: darwin-x64, os: ubuntu-latest, target: x86_64-apple-darwin, exe: wrkr-security, zig: true }
           - { key: win32-x64, os: windows-latest, target: x86_64-pc-windows-msvc, exe: wrkr-security.exe }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
@@ -76,7 +77,6 @@ jobs:
       matrix:
         include:
           - { key: linux-x64, os: ubuntu-latest }
-          - { key: darwin-arm64, os: macos-latest }
           - { key: win32-x64, os: windows-latest }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -99,6 +99,33 @@ jobs:
           git config --global user.email ci@localhost
           git config --global user.name ci
           npm test
+
+  # The macOS binaries are cross-compiled on Linux (cargo-zigbuild), so they cannot be run on
+  # the runner; verify each is a Mach-O object for the right architecture instead.
+  verify-darwin:
+    name: verify ${{ matrix.key }} (Mach-O)
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { key: darwin-arm64, arch: arm64 }
+          - { key: darwin-x64, arch: x86_64 }
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wrkr-security-${{ matrix.key }}
+          path: dl
+      - name: Confirm Mach-O for ${{ matrix.arch }}
+        shell: bash
+        run: |
+          bin="dl/$(ls dl)"
+          info=$(file -b "$bin")
+          echo "$info"
+          echo "$info" | grep -qi "Mach-O" || { echo "::error::$bin is not Mach-O"; exit 1; }
+          echo "$info" | grep -qi "${{ matrix.arch }}" || { echo "::error::$bin is not ${{ matrix.arch }}"; exit 1; }
 
   test-linux-arm64:
     name: smoke linux-arm64 (QEMU)
@@ -129,7 +156,7 @@ jobs:
 
   publish:
     name: publish (or dry run)
-    needs: [test, test-linux-arm64]
+    needs: [test, test-linux-arm64, verify-darwin]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
