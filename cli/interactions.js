@@ -14,7 +14,8 @@
 import { chromium } from 'playwright';
 import { launchOptions } from '../engine/browser.js';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { writeProject } from '../engine/project.js';
 import { observe } from '../engine/flows/observe.js';
 import { reveal, replayRecipe, signatureOf, guardPosts, REVEAL } from '../engine/flows/reveal.js';
 import { installIdleTracker } from '../engine/idle.js';
@@ -166,7 +167,7 @@ export function withInteractions(base, { file, submit = 'world', viewport = { wi
         const key = keyOf(url, start.id);
         if (!data.starts[key]) {
           data.starts[key] = await discover(url, start);
-          writeFileSync(file, JSON.stringify(data, null, 1));
+          writeProject(process.cwd(), file, JSON.stringify(data, null, 1));
         }
         out.push(...data.starts[key].states.map((s) => revealedState(url, start, s, data.submit)));
       }

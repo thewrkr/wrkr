@@ -26,6 +26,7 @@ import { side, load, signIn, runTask, runSteps, taskSteps } from './drive.js';
 import { plan as aiPlan, judge as aiJudge, spentBy } from './ai.js';
 import { writeRepro } from './repro.js';
 import { newProblems } from './own-address.js';
+import { projectEnv } from '../../engine/project.js';
 import { Outside } from './outside.js';
 import { explore, differences as walkDifferences, cached, actionSteps, severityOf } from './walk.js';
 import { detectSurfaces, surfacesSummary } from './surfaces.js';
@@ -121,7 +122,7 @@ export async function verifyLocal(opts) {
     } else throw new Error('no app to verify: give --start "npm run dev" (the wrkr runs base and head) or --url http://localhost:3000');
     if (!baseUrl && opts.start) {
       const dir = join(tmpdir(), `wrkr-verify-base-${change.mergeBase.slice(0, 8)}-${randomBytes(3).toString('hex')}`);
-      const install = opts.install ?? ((cmd, cwd) => spawnSync(cmd, { cwd, shell: true, stdio: 'ignore', windowsHide: true, timeout: 15 * 60_000 }).status);
+      const install = opts.install ?? ((cmd, cwd) => spawnSync(cmd, { cwd, shell: true, env: projectEnv(), stdio: 'ignore', windowsHide: true, timeout: 15 * 60_000 }).status);
       const co = checkoutBase(root, change.mergeBase, dir, { install, log });
       cleanups.push(co.remove);
       const b = await startApp({ cmd: opts.start, cwd: dir, name: 'base', log });

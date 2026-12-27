@@ -3,9 +3,10 @@
 // runs one (the agent opens its own browser sign-in and answers when it is done). When the agent
 // offers none, its own login command runs in a terminal. We never see or store a token.
 import { spawn } from 'node:child_process';
+import { agentEnv, agentHome } from '../../engine/project.js';
 
 export class Acp {
-  constructor(cmd, { env = {}, cwd = process.cwd(), timeoutMs = 5 * 60_000 } = {}) {
+  constructor(cmd, { env = {}, cwd = agentHome(), timeoutMs = 5 * 60_000 } = {}) {
     Object.assign(this, { cmd, env, cwd, timeoutMs, nextId: 1, pending: new Map(), stderr: '' });
   }
 
@@ -13,9 +14,7 @@ export class Acp {
     if (this.ready) return this.ready;
     this.ready = new Promise((resolve, reject) => {
       const [bin, ...args] = this.cmd;
-      const env = { ...process.env, ...this.env };
-      delete env.CLAUDECODE; delete env.CLAUDE_CODE_ENTRYPOINT;
-      const opts = { cwd: this.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true };
+      const opts = { cwd: this.cwd, env: agentEnv(this.env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true };
       if (process.platform === 'win32' && !/\.exe$/i.test(bin) && bin !== process.execPath) {
         const q = (s) => (/[\s"&|<>^]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
         this.proc = spawn([bin, ...args].map(q).join(' '), [], { ...opts, shell: true });
@@ -72,15 +71,14 @@ export class Acp {
 /** Run a sign-in command where a person can use it: this terminal, or a new terminal window. */
 export function runInTerminal(cmd, { interactive, env = {} } = {}) {
   const [bin, ...args] = cmd;
-  const e = { ...process.env, ...env };
-  delete e.CLAUDECODE;
+  const e = agentEnv(env), cwd = agentHome();
   const shell = process.platform === 'win32' && !/\.exe$/i.test(bin);
-  if (interactive) return new Promise((ok) => spawn(bin, args, { stdio: 'inherit', env: e, shell }).on('exit', (code) => ok({ code })).on('error', () => ok({ code: -1 })));
+  if (interactive) return new Promise((ok) => spawn(bin, args, { stdio: 'inherit', env: e, cwd, shell }).on('exit', (code) => ok({ code })).on('error', () => ok({ code: -1 })));
   const line = cmd.map((p) => (/[\s"]/.test(p) ? `"${p}"` : p)).join(' ');
   let p;
-  if (process.platform === 'win32') p = spawn('cmd.exe', ['/c', 'start', '"Sign in"', 'cmd.exe', '/k', line], { env: e, detached: true, stdio: 'ignore', windowsVerbatimArguments: true });
+  if (process.platform === 'win32') p = spawn('cmd.exe', ['/c', 'start', '"Sign in"', 'cmd.exe', '/k', line], { env: e, cwd, detached: true, stdio: 'ignore', windowsVerbatimArguments: true });
   else if (process.platform === 'darwin') p = spawn('osascript', ['-e', `tell application "Terminal" to do script ${JSON.stringify(line)}`], { detached: true, stdio: 'ignore' });
-  else p = spawn('x-terminal-emulator', ['-e', line], { env: e, detached: true, stdio: 'ignore' });
+  else p = spawn('x-terminal-emulator', ['-e', line], { env: e, cwd, detached: true, stdio: 'ignore' });
   p.on('error', () => {});
   p.unref();
   return Promise.resolve({ code: 0, opened: true });

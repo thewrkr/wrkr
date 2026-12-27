@@ -7,10 +7,13 @@
 //   - review.instructions: a string (everywhere) or [{ paths: [globs], text }]
 // Only rules that apply to a changed file are passed. A rules file the change itself edits is read
 // as it was on the base: a pull request does not get to rewrite the rules it is reviewed by.
-import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import YAML from 'yaml';
+import { FILES, settingsText } from '../engine/config/index.js';
+import { readProject } from '../engine/project.js';
 
 export const ROOT_FILES = ['AGENTS.md', 'CLAUDE.md', 'REVIEW.md', '.cursorrules', '.windsurfrules', '.github/copilot-instructions.md'];
 const NESTED = ['AGENTS.md', 'CLAUDE.md', 'REVIEW.md'];
@@ -46,7 +49,6 @@ export function changedFiles(root, base) {
   const mb = base ? git(root, ['merge-base', base, 'HEAD'])?.trim() : null;
   const out = new Set();
   for (const l of (git(root, ['diff', '--name-only', mb || 'HEAD']) ?? '').split('\n')) if (l) out.add(l);
-  for (const l of (git(root, ['ls-files', '--others', '--exclude-standard']) ?? '').split('\n')) if (l && !l.startsWith('.wrkr/')) out.add(l);
   return { files: [...out], mergeBase: mb };
 }
 
@@ -61,8 +63,7 @@ export function repoRules(root, { changed = [], mergeBase = null, config = null 
   const edited = new Set(changed);
   const read = (rel) => {
     if (mergeBase && edited.has(rel)) { const t = git(root, ['show', `${mergeBase}:${rel}`]); return t === null ? null : { text: t, base: true }; }
-    const p = join(root, rel);
-    return existsSync(p) ? { text: readFileSync(p, 'utf8'), base: false } : null;
+    try { return { text: readProject(root, rel), base: false }; } catch { return null; }
   };
   const add = (file, scope, text, base) => {
     const body = clean(text);
@@ -111,17 +112,18 @@ export function repoRules(root, { changed = [], mergeBase = null, config = null 
 
 /** The review section of the repo's own config file, as the review tool reads it (raw keys). */
 export function rawReviewSection(root) {
-  for (const f of ['.wrkr.yml', '.wrkr.yaml', '.wrkr.json', '.github/wrkr.yml']) {
-    const p = join(root, f);
-    if (!existsSync(p)) continue;
-    try { const d = f.endsWith('.json') ? JSON.parse(readFileSync(p, 'utf8')) : YAML.parse(readFileSync(p, 'utf8')); return { file: f, data: d ?? {}, review: (d && (d.review || d)) ?? {} }; } catch { return { file: f, data: {}, review: {} }; }
+  for (const f of FILES) {
+    const text = settingsText(root, f);
+    if (text === null) continue;
+    try { const d = f.endsWith('.json') ? JSON.parse(text) : YAML.parse(text); return { file: f, data: d ?? {}, review: (d && (d.review || d)) ?? {} }; } catch { return { file: f, data: {}, review: {} }; }
   }
   return { file: null, data: {}, review: {} };
 }
 
 /**
- * Write the review tool's config with the team's rules added (.wrkr/cache/review-config.json) and
- * return { file, sources } for `--config`; null when there is nothing to add.
+ * Write the review tool's config with the team's rules added, to a new folder of ours outside the project (nothing
+ * the project brings can be in its way), and return { file, sources, done } for `--config`; done() takes it away.
+ * null when there is nothing to add.
  */
 export function reviewConfigWithRules(root, { base = null, pr = null } = {}) {
   const own = rawReviewSection(root);
@@ -132,10 +134,8 @@ export function reviewConfigWithRules(root, { base = null, pr = null } = {}) {
   const section = { ...own.review };
   delete section.instructions;
   section.rules = [...(Array.isArray(own.review.rules) ? own.review.rules : []), header, ...rules];
-  const dir = join(root, '.wrkr', 'cache');
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, 'review-config.json');
+  const dir = mkdtempSync(join(tmpdir(), 'wrkr-rules-')), file = join(dir, 'review-config.json');
   writeFileSync(file, JSON.stringify({ review: section }, null, 1));
-  return { file, sources, from: own.file };
+  return { file, sources, from: own.file, done: () => rmSync(dir, { recursive: true, force: true }) };
 }
 

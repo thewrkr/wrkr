@@ -6,7 +6,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { lastList, matchId, rememberList } from './runs.js';
-import { ownOutput } from './verify/git.js';
+import { ownOutput } from '../engine/project.js';
 
 const findings = [
   { check: 'review', id: 'review:369d5744aa01', tool_id: '369d5744aa01' },

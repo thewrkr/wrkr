@@ -14,6 +14,7 @@
 // running a real job. Deeper fixture runs are a later increment.
 
 import { spawnSync } from 'node:child_process';
+import { projectEnv } from '../../../engine/project.js';
 
 // Volatile output (timings, timestamps, hex, stack positions, tmp paths) is masked so a
 // base↔head diff reflects behaviour, not noise.
@@ -34,7 +35,7 @@ export function normalize(s) {
 // injectable for tests; the default spawns `cmd baseArgs… argv…` in `dir`.
 function runOne(dir, launch, argv, run) {
   const exec = run || ((d, l, a) => {
-    const r = spawnSync(l.cmd, [...(l.baseArgs || []), ...a], { cwd: d, encoding: 'utf8', timeout: 60_000, shell: true, windowsHide: true });
+    const r = spawnSync(l.cmd, [...(l.baseArgs || []), ...a], { cwd: d, encoding: 'utf8', timeout: 60_000, shell: true, env: projectEnv(), windowsHide: true });
     return { exitCode: r.status, stdout: r.stdout, stderr: r.stderr, timedOut: r.error?.code === 'ETIMEDOUT' };
   });
   const o = exec(dir, launch, argv) || {};

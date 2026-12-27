@@ -13,11 +13,12 @@
 // Detection is lightweight and conservative (manifest presence + a marker/name), not a
 // full manifest parser — enough to know a surface exists and how to run it.
 
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { readProject } from '../../engine/project.js';
 
-const read = (f) => { try { return readFileSync(f, 'utf8'); } catch { return null; } };
-const readJSON = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
+const read = (f) => { try { return readProject(dirname(f), f); } catch { return null; } };
+const readJSON = (f) => { try { return JSON.parse(readProject(dirname(f), f)); } catch { return null; } };
 const has = (dir, ...names) => names.some((n) => existsSync(join(dir, n)));
 // crude TOML: a `name = "x"` under no table, and whether a [table] / [[array]] exists
 const tomlName = (txt) => (txt && /(?:^|\n)\s*name\s*=\s*["']([^"']+)["']/.exec(txt)?.[1]) || null;

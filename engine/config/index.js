@@ -13,6 +13,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import YAML from 'yaml';
+import { readProject } from '../project.js';
 
 export const SCHEMA = JSON.parse(readFileSync(new URL('./wrkr-v1.schema.json', import.meta.url), 'utf8'));
 export const SCHEMA_URL = SCHEMA.$id;
@@ -269,28 +270,29 @@ export function findConfigFile(root) {
 const NONE = () => ({ file: null, dialect: 'none', config: {}, effective: withDefaults({}), warnings: [], errors: [] });
 
 /**
- * Read the repo's config: parseConfig of the first file found, or the defaults.
- * ref (default WRKR_CONFIG_REF): read the file as committed at that git ref instead of the working
- * tree. CI sets it to the pull request's base branch, so a pull request cannot loosen its own
- * settings (ai.allow above all). A ref that cannot be read throws: never a silent fallback.
+ * The text of one of the repo's settings files, null when there is none: the only way wrkr reads them.
+ * ref (default WRKR_CONFIG_REF): the file as committed at that git ref instead of the working tree.
+ * CI sets it to the pull request's base branch, so a pull request cannot loosen its own settings
+ * (ai.allow above all). A ref that cannot be read throws: never a silent fallback.
  */
-export function loadConfig(root, { ref = process.env.WRKR_CONFIG_REF || null } = {}) {
-  if (ref) return loadConfigAt(root, ref);
-  const file = findConfigFile(root);
-  if (!file) return NONE();
-  return parseConfig(readFileSync(file, 'utf8'), { file });
-}
-
-function loadConfigAt(root, ref) {
+export function settingsText(root, file, ref = process.env.WRKR_CONFIG_REF || null) {
+  if (!ref) return existsSync(join(root, file)) ? readProject(root, file) : null;
   const git = (args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true });
   if (git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).status !== 0) {
-    throw new Error(`Cannot read .wrkr.yml from ${ref}: that git ref is not here (fetch it first).`);
+    throw new Error(`Cannot read ${file} from ${ref}: that git ref is not here (fetch it first).`);
   }
+  const r = git(['show', `${ref}:./${file}`]);
+  return r.status === 0 ? r.stdout : null;
+}
+
+/** Read the repo's config: parseConfig of the first file found (settingsText), or the defaults. */
+export function loadConfig(root, { ref = process.env.WRKR_CONFIG_REF || null } = {}) {
+  const at = ref ? { ref } : {};
   for (const f of FILES) {
-    const r = git(['show', `${ref}:./${f}`]);
-    if (r.status === 0) return { ...parseConfig(r.stdout, { file: f }), ref };
+    const text = settingsText(root, f, ref);
+    if (text !== null) return { ...parseConfig(text, { file: ref ? f : join(root, f) }), ...at };
   }
-  return { ...NONE(), ref };
+  return { ...NONE(), ...at };
 }
 
 // ---- the AI policy a repository sets ----

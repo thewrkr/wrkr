@@ -4,7 +4,7 @@
 //   node --test cli/mcp.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -295,11 +295,12 @@ test('zero-config: detect, next steps and init', () => {
 // empty title), served from its folder by the wrkr, checked by the real scan through MCP.
 test('end to end: check_accessibility on a local fixture page', { timeout: 300_000 }, async (t) => {
   const deps = defaultDeps({ root: tmp(), env: {} });
+  cpSync(FIXTURE, join(deps.root, 'site'), { recursive: true });
   const b = await deps.browser();
   if (!b.ok) { t.skip(`no browser: ${b.reason}`); return; }
   try {
     const { client, close } = await connect({ ...deps, log: () => {} });
-    const r = await call(client, 'check_accessibility', { app: FIXTURE });
+    const r = await call(client, 'check_accessibility', { app: 'site' });
     const out = textOf(r);
     assert.ok(!r.isError, out);
     assert.match(out, /on 1\/1 pages checked/);

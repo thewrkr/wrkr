@@ -4,28 +4,28 @@
 //   - screenshots of every checked page, before and after: pixels that changed
 //     outside the fixed elements are a visual regression.
 // Neither uses a model.
-import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { execSync } from 'node:child_process';
 import { chromium } from 'playwright';
 import { launchOptions, resolveBrowser } from '../../engine/browser.js';
 import { PNG } from 'pngjs';
 import { openKey } from '../prove.js';
+import { projectEnv, readProject, writeProject } from '../../engine/project.js';
 
 export function testCommand(repo) {
   const f = join(repo, 'package.json');
   if (!existsSync(f)) return null;
-  const t = JSON.parse(readFileSync(f, 'utf8')).scripts?.test;
+  const t = JSON.parse(readProject(repo, f)).scripts?.test;
   return t && !/no test specified/.test(t) ? 'npm test' : null;
 }
 
 // `log`: a file for the whole output (a run whose failing tests cannot be read is read there).
 export function runTests(dir, cmd, { timeout = 10 * 60_000, log = null } = {}) {
   const t0 = Date.now();
-  const keep = (text) => { if (log) { mkdirSync(dirname(log), { recursive: true }); writeFileSync(log, `$ ${cmd}\n${text}`); } };
+  const keep = (text) => { if (log) writeProject(process.cwd(), log, `$ ${cmd}\n${text}`); };
   try {
-    const out = execSync(cmd, { cwd: dir, stdio: 'pipe', timeout, env: { ...process.env, CI: 'true', FORCE_COLOR: '0' } });
+    const out = execSync(cmd, { cwd: dir, stdio: 'pipe', timeout, env: projectEnv({ CI: 'true', FORCE_COLOR: '0' }) });
     keep(String(out));
     return { ok: true, seconds: Math.round((Date.now() - t0) / 1000), tail: String(out).trim().split('\n').slice(-5).join('\n'), failing: [], ...readOut(String(out)) };
   } catch (e) {
@@ -85,7 +85,7 @@ export function newFailures(baseline, run) {
 export function testSuites(repo) {
   const f = join(repo, 'package.json');
   if (!existsSync(f)) return null;
-  const scripts = JSON.parse(readFileSync(f, 'utf8')).scripts ?? {};
+  const scripts = JSON.parse(readProject(repo, f)).scripts ?? {};
   if (!scripts.test) return null;
   const named = scripts.test.split(/\s*&&\s*/).map((p) => /^(?:npm run|pnpm(?: run)?|yarn(?: run)?)\s+([\w:.-]+)\s*$/.exec(p.trim())?.[1]);
   if (named.some((n, i) => !n && !/^(?:tsx|node|nyc|c8)\b.*\b(?:coverage|merge)/.test(scripts.test.split(/\s*&&\s*/)[i].trim()))) return null;
@@ -94,7 +94,7 @@ export function testSuites(repo) {
   if (!e2e) return null;
   const unit = runs.filter((n) => n !== e2e && /\b(?:vitest|jest|mocha|node --test|karma|ng test)\b/.test(scripts[n]));
   const cypress = /cypress run/.test(scripts[e2e]);
-  const dir = cypress ? 'cypress' : (/testDir:\s*['"]\.?\/?([^'"]+)['"]/.exec(['playwright.config.ts', 'playwright.config.js', 'playwright.config.mjs'].map((c) => existsSync(join(repo, c)) ? readFileSync(join(repo, c), 'utf8') : '').join('\n'))?.[1] ?? 'tests');
+  const dir = cypress ? 'cypress' : (/testDir:\s*['"]\.?\/?([^'"]+)['"]/.exec(['playwright.config.ts', 'playwright.config.js', 'playwright.config.mjs'].map((c) => existsSync(join(repo, c)) ? readProject(repo, c) : '').join('\n'))?.[1] ?? 'tests');
   const specs = filesUnder(join(repo, dir)).filter((p) => /\.(?:spec|test|cy)\.[cm]?[jt]sx?$/.test(p)).map((p) => `${dir}/${p}`.replace(/\\/g, '/'));
   return specs.length ? { unit: unit.map((n) => `npm run ${n}`), e2e: { script: `npm run ${e2e}`, specs } } : null;
 }
@@ -115,7 +115,7 @@ export function specsFor(repo, specs, { files, pages, allPages }) {
   const everyPage = allPages.length > 1 && allPages.every((p) => pages.includes(p));
   if (everyPage || files.some((f) => /\.(?:css|scss|sass|less|html)$/i.test(f))) return { specs, all: true };
   const words = [...new Set([...files.map((f) => f.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '').toLowerCase()), ...pages.flatMap((p) => routeWords(p).map((w) => w.toLowerCase()))])].filter((w) => w.length >= 3 && !/^(index|app|main|src|page|pages)$/.test(w));
-  const read = (rel) => { try { return readFileSync(join(repo, rel), 'utf8'); } catch { return ''; } };
+  const read = (rel) => { try { return readProject(repo, rel); } catch { return ''; } };
   const importsOf = (rel, text) => [...text.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]);
   const texts = new Map(specs.map((s) => [s, read(s)]));
   // (An import every spec shares, the routes' constants, names everything: not used.)

@@ -116,19 +116,60 @@ pub fn is_test_path(p: &str) -> bool {
         || name == "conftest.py"
 }
 
-/// All files of the repo (git-tracked + untracked-not-ignored when in a git repo).
+fn git_out(dir: &Path, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim_end().to_string())
+}
+
+/// Does this file git lists for `root` belong to the project, links followed? A project can bring a link to a file of the
+/// person who scans it (a key in their home, the .env git ignores), and what is read ends up in the report. A link has
+/// to end in the same repository, at something git has. The same question as projectFile in engine/project.js.
+fn of_project(root: &Path, p: &Path) -> bool {
+    if !p.ancestors().take_while(|a| *a != root).any(|a| a.is_symlink()) {
+        return true; // no link on the way
+    }
+    let has = |to: &Path| -> Option<bool> {
+        let (dir, name) = (to.parent()?, to.file_name()?.to_str()?);
+        let top = git_out(dir, &["rev-parse", "--show-toplevel"])?;
+        let at = git_out(dir, &["rev-parse", "--show-prefix"])? + name;
+        // Git may spell it another way (a rename of case only): the disk says whether both are the same file.
+        let names = git_out(dir, &["ls-files", "-z", "--full-name", "--", &format!(":(top,literal,icase){at}")])?;
+        let same = |n: &str| { let f = Path::new(&top).join(n); !f.is_symlink() && f.canonicalize().is_ok_and(|f| f == to) };
+        Some(git_out(root, &["rev-parse", "--show-toplevel"])? == top && names.split('\0').any(|n| !n.is_empty() && same(n)))
+    };
+    let ok = p.canonicalize().is_ok_and(|to| has(&to) == Some(true));
+    if !ok {
+        eprintln!("wrkr: {} is not read: it leads to a file that does not belong to this project, or that git does not have yet.", rel(root, p));
+    }
+    ok
+}
+
+/// The files in this folder that git has (`-c`), or neither has nor ignores (`-o`).
+fn git_files(root: &Path, which: &str) -> Vec<String> {
+    let all = git_out(root, &["ls-files", "-z", which, "--exclude-standard"]).unwrap_or_default();
+    all.split('\0').filter(|f| !f.is_empty()).map(String::from).collect()
+}
+
+/// What is said of the files git does not have yet, which are not looked at. The same as newFiles in engine/project.js.
+pub fn new_files(root: &Path) -> Option<String> {
+    let n = git_files(root, "-o").iter().filter(|f| !f.starts_with(".wrkr/") && !f.starts_with("wrkr-report/")).count();
+    let (are, them) = if n > 1 { ("s are", "them") } else { (" is", "it") };
+    (n > 0).then(|| format!("{n} new file{are} not looked at: git add {them} first (git status shows which)."))
+}
+
+/// The files of the project: those git has. What git ignores the project's own .gitignore says, so a file it neither has
+/// nor ignores may be the user's .env, which a pull request took out of there. Without a repository, or in a folder that
+/// git ignores as a whole: every file.
 pub fn list_files(root: &Path) -> Vec<PathBuf> {
-    if let Ok(out) = std::process::Command::new("git").arg("-C").arg(root).args(["ls-files", "-co", "--exclude-standard", "-z"]).output() {
-        if out.status.success() && !out.stdout.is_empty() {
-            return out
-                .stdout
-                .split(|b| *b == 0)
-                .filter(|s| !s.is_empty())
-                .map(|s| root.join(String::from_utf8_lossy(s).as_ref()))
-                .filter(|p| !p.components().any(|c| SKIP_DIRS.contains(&c.as_os_str().to_str().unwrap_or(""))))
-                .filter(|p| p.is_file())
-                .collect();
-        }
+    let has = git_files(root, "-c");
+    if !has.is_empty() || !git_files(root, "-o").is_empty() {
+        let listed: Vec<PathBuf> = has
+            .iter()
+            .map(|f| root.join(f))
+            .filter(|p| !p.components().any(|c| SKIP_DIRS.contains(&c.as_os_str().to_str().unwrap_or(""))))
+            .filter(|p| p.is_file())
+            .collect();
+        return listed.into_par_iter().filter(|p| of_project(root, p)).collect();
     }
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
@@ -768,7 +809,7 @@ pub fn scan(opts: &Options) -> anyhow::Result<Report> {
         let set: HashSet<&str> = opts.only_files.iter().map(|s| s.as_str()).collect();
         files.retain(|p| set.contains(rel(&root, p).as_str()));
     }
-    let mut notes = Vec::new();
+    let mut notes: Vec<String> = new_files(&root).into_iter().collect();
     let prog = build_program(&root, &files, opts);
     if prog.skipped_large > 0 {
         notes.push(format!("{} generated or very large source files were not analyzed (generated code, or over {} KB)", prog.skipped_large, MAX_SOURCE_BYTES / 1000));

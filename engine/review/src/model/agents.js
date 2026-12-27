@@ -7,7 +7,8 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { AcpAgent, onPath, findClaude, safe, splitCmd } from './acp.js';
+import { AcpAgent, findClaude, needsYes, safe, splitCmd } from './acp.js';
+import { agentEnv, agentHome, startArgs, which } from '../../../project.js';
 import { readSettings, writeSettings, settingsPath } from '../config/settings.js';
 
 const WIN = process.platform === 'win32';
@@ -28,23 +29,16 @@ export function claudeSignedIn(out) {
   return s.authMethod !== 'api_key' && s.authMethod !== 'none';
 }
 
-/** Child env: never a nested Claude Code session. */
-export function agentEnv(extra = {}) {
-  const e = { ...process.env, ...extra };
-  delete e.CLAUDECODE; delete e.CLAUDE_CODE_ENTRYPOINT;
-  return e;
-}
-
 function runQuiet(cmd, timeout = 20000) {
   const [bin, ...args] = cmd;
-  const r = spawnSync(bin, args, { encoding: 'utf8', timeout, env: agentEnv(), windowsHide: true, shell: WIN && !/\.exe$/i.test(bin) });
+  const r = spawnSync(...startArgs(bin, args, { encoding: 'utf8', timeout, env: agentEnv(), cwd: agentHome() }));
   return { code: r.status, out: `${r.stdout || ''}${r.stderr || ''}` };
 }
 
-/** The agents we know well. cmd starts its ACP server; login is its own sign-in command. */
+/** The agents we know well. cmd starts its ACP server; login is its own sign-in command; projectSettings 'off': see needsYes (acp.js). */
 export const KNOWN = {
   claude: {
-    label: 'Claude Code', registry: 'claude-acp',
+    label: 'Claude Code', registry: 'claude-acp', projectSettings: 'off',
     find: () => findClaude(),
     cmd: () => ['npx', '-y', '@agentclientprotocol/claude-agent-acp@0.116.0'],
     env: () => { const exe = findClaude(); return exe ? { CLAUDE_CODE_EXECUTABLE: exe } : {}; },
@@ -55,7 +49,7 @@ export const KNOWN = {
   },
   codex: {
     label: 'Codex', registry: 'codex-acp',
-    find: () => onPath('codex'),
+    find: () => which('codex'),
     cmd: () => ['npx', '-y', '@agentclientprotocol/codex-acp@2.13.0'],
     quick: () => { const r = runQuiet(['codex', 'login', 'status']); return r.code === 0 ? 'ok' : 'Not signed in to Codex.'; },
     login: () => ['codex', 'login'],
@@ -63,21 +57,21 @@ export const KNOWN = {
   },
   gemini: {
     label: 'Gemini CLI', registry: 'gemini',
-    find: () => onPath('gemini'),
+    find: () => which('gemini'),
     cmd: () => ['gemini', '--acp'],
     login: () => ['gemini'],
     install: 'Install Gemini CLI: npm i -g @google/gemini-cli',
   },
   copilot: {
     label: 'GitHub Copilot CLI', registry: 'github-copilot-cli',
-    find: () => onPath('copilot'),
+    find: () => which('copilot'),
     cmd: () => ['copilot', '--acp'],
     login: () => ['copilot', 'login'],
     install: 'Install Copilot CLI: npm i -g @github/copilot',
   },
   opencode: {
     label: 'OpenCode', registry: 'opencode',
-    find: () => onPath('opencode'),
+    find: () => which('opencode'),
     cmd: () => ['opencode', 'acp'],
     login: () => ['opencode', 'auth', 'login'],
     install: 'Install OpenCode: npm i -g opencode-ai',
@@ -117,18 +111,6 @@ export function registryLaunch(entry) {
   return null;
 }
 
-/** Which of these program names are installed: one where/which call for all of them. */
-export function whichAll(names) {
-  const found = new Map();
-  if (!names.length) return found;
-  const r = spawnSync(WIN ? 'where' : 'which', names, { encoding: 'utf8', timeout: 20000, windowsHide: true });
-  for (const line of String(r.stdout || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
-    const base = path.basename(line).replace(/\.(exe|cmd|bat|ps1)$/i, '').toLowerCase();
-    if (names.includes(base) && !found.has(base)) found.set(base, line);
-  }
-  return found;
-}
-
 /**
  * Every agent worth listing: the known ones (installed or not), then registry
  * agents that are installed here. No network or agent calls beyond the registry fetch.
@@ -142,9 +124,8 @@ export async function listAgents({ registry } = {}) {
   const reg = registry ?? await loadRegistry();
   const knownReg = new Set(Object.values(KNOWN).map((k) => k.registry));
   const cands = reg.filter((e) => !knownReg.has(e.id)).map((e) => ({ e, l: registryLaunch(e) })).filter((x) => x.l);
-  const found = whichAll([...new Set(cands.map((x) => x.l.bin.toLowerCase()))]);
   for (const { e, l } of cands) {
-    const where = found.get(l.bin.toLowerCase());
+    const where = which(l.bin);
     if (where) out.push({ id: e.id, label: e.name || e.id, installed: true, where, source: 'registry', launch: { bin: where, args: l.args, env: l.env || {} } });
   }
   return out;
@@ -154,7 +135,7 @@ export async function listAgents({ registry } = {}) {
 export function agentChoiceFor(entry) {
   if (entry.source === 'registry') return { id: entry.id, label: entry.label, cmd: [entry.launch.bin, ...entry.launch.args], env: entry.launch.env };
   const k = KNOWN[entry.id];
-  return { id: entry.id, label: k.label, cmd: k.cmd(), env: k.env ? k.env() : {} };
+  return { id: entry.id, label: k.label, cmd: k.cmd(), env: k.env ? k.env() : {}, projectSettings: k.projectSettings };
 }
 
 /** The --agent / WRKR_AGENT choice (or WRKR_AGENT_CMD for any ACP agent). */
@@ -165,6 +146,12 @@ export function agentChoice(name = process.env.WRKR_AGENT) {
   const saved = readSettings().agents?.[name];
   if (saved?.launch) return { id: name, label: saved.label || name, cmd: [saved.launch.bin, ...saved.launch.args], env: saved.launch.env || {} };
   throw new Error(`unknown agent "${name}" (known: ${Object.keys(KNOWN).join(', ')}; run \`wrkr-review setup\` to find others, or set WRKR_AGENT_CMD)`);
+}
+
+/** needsYes for an agent by name. */
+export function agentNeedsYes(name, dir) {
+  const choice = safe(() => agentChoice(name === 'custom' ? undefined : name)); // (an agent nobody knows: the review says so)
+  return choice && needsYes(choice, dir);
 }
 
 const AUTH_RE = /auth|sign ?in|log ?in|unauthenticated|credentials/i;
@@ -193,7 +180,7 @@ export async function agentStatus(entry, { deep = false, timeoutMs = 90000, choi
     const q = safe(() => k.quick(entry.where));
     if (q && q !== 'ok') return remember(withLogin({ status: 'signin', reason: q }));
   }
-  const a = new AcpAgent(choice || agentChoiceFor(entry), { cwd: process.cwd(), timeoutMs });
+  const a = new AcpAgent(choice || agentChoiceFor(entry), { cwd: agentHome(), timeoutMs });
   try {
     const methods = await a.authMethods();
     await a.openSession();
@@ -237,14 +224,14 @@ export async function allStatuses({ deep = false, registry } = {}) {
 export function runForPerson(cmd, { interactive, title = 'Sign in', env = {} } = {}) {
   const [bin, ...args] = cmd;
   if (interactive) {
-    const r = spawnSync(bin, args, { stdio: 'inherit', env: agentEnv(env), shell: WIN && !/\.exe$/i.test(bin) });
+    const r = spawnSync(bin, args, { stdio: 'inherit', env: agentEnv(env), cwd: agentHome(), shell: WIN && !/\.exe$/i.test(bin) });
     return Promise.resolve({ code: r.status });
   }
   const line = showCmd(cmd);
   let p;
-  if (WIN) p = spawn('cmd.exe', ['/c', 'start', `"${title}"`, 'cmd.exe', '/k', line], { env: agentEnv(env), detached: true, stdio: 'ignore', windowsVerbatimArguments: true });
+  if (WIN) p = spawn('cmd.exe', ['/c', 'start', `"${title}"`, 'cmd.exe', '/k', line], { env: agentEnv(env), cwd: agentHome(), detached: true, stdio: 'ignore', windowsVerbatimArguments: true });
   else if (process.platform === 'darwin') p = spawn('osascript', ['-e', `tell application "Terminal" to do script ${JSON.stringify(line)}`], { detached: true, stdio: 'ignore' });
-  else p = spawn('x-terminal-emulator', ['-e', line], { env: agentEnv(env), detached: true, stdio: 'ignore' });
+  else p = spawn('x-terminal-emulator', ['-e', line], { env: agentEnv(env), cwd: agentHome(), detached: true, stdio: 'ignore' });
   p.on('error', () => {});
   p.unref();
   return Promise.resolve({ code: 0, opened: true });
@@ -259,7 +246,7 @@ export function runForPerson(cmd, { interactive, title = 'Sign in', env = {} } =
 export async function signIn(entry, { interactive = false, pollMs = 3000, timeoutMs = 5 * 60 * 1000, onStep = () => {}, runner = runForPerson, choice } = {}) {
   const ch = choice || agentChoiceFor(entry);
   let how = null;
-  const a = new AcpAgent(ch, { cwd: process.cwd(), timeoutMs });
+  const a = new AcpAgent(ch, { cwd: agentHome(), timeoutMs });
   try {
     const methods = await a.authMethods();
     const isTerminal = (m) => m.type === 'terminal' || !!m._meta?.['terminal-auth'];

@@ -77,7 +77,7 @@ test('5.1 wrkr --help lists exactly the commands of section 4.4', () => {
     if (!m) continue;
     for (const c of (m[1] ?? '').split('|').map((s) => s.trim()).filter(Boolean)) listed.add(c);
   }
-  const spec = ['init', 'check', 'review', 'security', 'accessibility', 'verify', 'fix', 'explain', 'dismiss', 'report', 'learnings', 'address-rate', 'ai', 'login', 'logout', 'sync', 'mcp', 'config', 'doctor', 'hook']; // agent-readiness folds into `accessibility --agents` (alias kept); ui removed (headless)
+  const spec = ['init', 'check', 'review', 'security', 'accessibility', 'verify', 'fix', 'explain', 'dismiss', 'report', 'learnings', 'address-rate', 'ai', 'login', 'logout', 'sync', 'mcp', 'config', 'doctor', 'hook', 'trust']; // agent-readiness folds into `accessibility --agents` (alias kept); ui removed (headless)
   assert.deepEqual([...listed].sort(), [...spec].sort());
   assert.deepEqual([...COMMANDS].sort(), [...spec].sort());
   assert.match(HELP, /alias a11y/);
@@ -202,7 +202,8 @@ test('5.2 wrkr config check and migrate', async () => {
 test('5.5 check_change returns findings with file and line; with no AI the review is a hand-off pack', async () => {
   const { makeTools } = await import('./mcp-tools.js');
   const root = tmp();
-  const report = (check) => ({ schema: 'wrkr.report/v1', check, findings: [{ id: `${check}:1`, severity: 'high', title: 'SQL built from input', file: 'app.js', line: 6, fix: { description: 'Use a parameter.' } }] });
+  let found = [{ severity: 'high', title: 'SQL built from input', file: 'app.js', line: 6, fix: { description: 'Use a parameter.' } }];
+  const report = (check) => ({ schema: 'wrkr.report/v1', check, findings: found.map((f) => ({ id: `${check}:1`, ...f })) });
   let source = 'agent';
   const deps = {
     root, env: {},
@@ -221,6 +222,13 @@ test('5.5 check_change returns findings with file and line; with no AI the revie
   const hd = JSON.parse(h.content[1].text);
   assert.equal(hd.handoff.prompt, 'the diff');
   assert.equal(hd.checks.review.status, 'handed to you');
+  // nothing found is clean only when there are no new files, which are not looked at
+  source = 'agent'; found = [];
+  const again = async () => { const c = await t.run({}); return { text: c.content[0].text, data: JSON.parse(c.content[1].text) }; };
+  assert.equal((await again()).data.clean, true);
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0); writeFileSync(join(root, 'new.js'), 'x');
+  const c = await again();
+  assert.equal(c.data.clean, false); assert.match(c.text, /^1 new file is not looked at: git add what belongs to the change, never a file with secrets/); assert.match(c.text, /If no new file belongs to the change, you are done/); assert.doesNotMatch(c.text, /clean/i);
 });
 
 test('wrkr init --agents writes .wrkr.yml (version 1), the CI file and an AGENTS.md block', async () => {

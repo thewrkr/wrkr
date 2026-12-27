@@ -65,7 +65,10 @@ test('verify: the trees are read from git, and from the working tree for WORKTRE
   try {
     assert.equal(treeFiles(dir, base).get('price.js').data.toString(), 'export const total = (a, b) => a + b;\n');
     fs.writeFileSync(path.join(dir, 'new.js'), 'x');
-    assert.ok(treeFiles(dir, 'WORKTREE').has('new.js'));
+    fs.writeFileSync(path.join(dir, 'price.js'), 'changed');
+    const here = treeFiles(dir, 'WORKTREE');
+    assert.equal(here.get('price.js').data.toString(), 'changed');
+    assert.ok(!here.has('new.js'), 'a file git does not have yet is not looked at');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

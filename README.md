@@ -72,6 +72,18 @@ Your agent calls the same checks as tools, with the same evidence and the same p
 own endpoint, the wrkr Cloud's credits once you say yes, else nothing. You're never locked
 to one model, and review and fix run with whichever you choose. No API key is required —
 your signed-in coding agent works on its own, and three of the checks need no AI at all.
+Your own endpoint is the one you name, in `WRKR_AI_URL` or with `--ai endpoint:<address>`. An address that
+only `.wrkr.yml` names gets nothing until you name it too. If it needs a key, set `WRKR_AI_KEY`: your key for
+Anthropic or OpenAI is never sent there.
+
+## A project somebody else wrote
+
+`wrkr review` and `wrkr security` start nothing that the project brings, and leave out a link in it that leads to
+a file elsewhere. Its own ESLint, and a coding agent that
+loads the project's settings (Codex, Gemini CLI, opencode, Copilot CLI), wait for your yes: `wrkr trust`, once per
+project. `wrkr verify` and `wrkr fix` do run the project's code, and `wrkr check` includes verify when you gave it a
+start command or an address. Use an installed
+copy there (`npm i -g thewrkr`), not `npx`. The limits are in [SECURITY.md](SECURITY.md).
 
 ## Open source and Cloud
 

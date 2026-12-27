@@ -65,7 +65,7 @@
         "context_tokens": { "type": "integer", "minimum": 1000 },
         "unit_tokens": { "type": "integer", "minimum": 1000 },
         "verify_command": { "type": "string", "description": "A command that runs a reproducing test, e.g. pytest -x {file}." },
-        "bin": { "type": "string", "description": "Path of a wrkr-review program to use instead of the bundled one." }
+        "bin": { "type": "string", "description": "Not used since 1.0.3: a project does not choose a program on your computer. Set WRKR_REVIEW_BIN in your shell." }
       }
     },
     "security": {
@@ -94,7 +94,7 @@
         "disable_rules": { "type": "array", "items": { "type": "string" } },
         "min_severity": { "enum": ["info", "low", "medium", "high", "critical"] },
         "include_tests": { "type": "boolean" },
-        "bin": { "type": "string" }
+        "bin": { "type": "string", "description": "Not used since 1.0.3: a project does not choose a program on your computer. Set WRKR_SECURITY_BIN in your shell." }
       }
     },
     "accessibility": {

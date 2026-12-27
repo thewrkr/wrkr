@@ -83,6 +83,8 @@ test('ai option: agent, key, endpoint, none; credits and nonsense are refused in
   assert.deepEqual(lib.aiEnv({ agent: 'codex' }), { env: { WRKR_AGENT: 'codex' } });
   assert.equal(lib.aiEnv({ key: 'k' }).env.ANTHROPIC_API_KEY, 'k');
   assert.equal(lib.aiEnv('endpoint:http://x/v1').env.ANTHROPIC_BASE_URL, 'http://x/v1');
+  process.env.ANTHROPIC_API_KEY = 'made-up';
+  try { for (const ai of ['endpoint:http://x/v1', { endpoint: 'http://x/v1' }]) assert.equal(lib.aiEnv(ai).env.ANTHROPIC_API_KEY, 'none', "an address of one's own does not get Anthropic's key"); } finally { delete process.env.ANTHROPIC_API_KEY; }
   assert.equal(lib.aiEnv('none').noLlm, true);
   assert.equal(lib.aiEnv('auto'), null);
   assert.throws(() => lib.aiEnv('credits'), /Cloud/);

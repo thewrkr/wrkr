@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { which } from '../start.js';
+import { agentEnv, agentHome, startArgs, which } from '../../engine/project.js';
 import { claudeSignedIn } from '#review/src/model/agents.js';
 
 export const AGENTS = {
@@ -46,9 +46,7 @@ export function bundledClaude(env = process.env, { exists = existsSync, list = l
 
 function run(cmd, { env = process.env, timeout = 15000 } = {}) {
   const [bin, ...args] = cmd;
-  const e = { ...env };
-  delete e.CLAUDECODE; delete e.CLAUDE_CODE_ENTRYPOINT; // its own session, never a nested one
-  const r = spawnSync(bin, args, { encoding: 'utf8', timeout, env: e, windowsHide: true, shell: process.platform === 'win32' && !/\.exe$/i.test(bin) });
+  const r = spawnSync(...startArgs(bin, args, { encoding: 'utf8', timeout, env: agentEnv({}, env), cwd: agentHome() }));
   return { code: r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}` };
 }
 

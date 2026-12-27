@@ -12,7 +12,8 @@ import '../engine/env.js'; // .env, then .env.local
 import { resolve, basename, join, dirname } from 'node:path';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
-import { existsSync, statSync, readFileSync, writeFileSync, mkdirSync, unlinkSync } from 'node:fs';
+import { existsSync, statSync, readFileSync, unlinkSync } from 'node:fs';
+import { ownPlace, writeProject } from '../engine/project.js';
 import { availableParallelism } from 'node:os';
 import { renderHtml } from '../report/html.js';
 import { scan, CLI_VERSION } from './scan.js';
@@ -254,7 +255,7 @@ export async function main(argv = process.argv.slice(2)) {
     const report = JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8'));
     const shots = {};
     for (const f of report.findings) if (f.evidence.screenshot) shots[f.fingerprint] = readFileSync(join(dir, f.evidence.screenshot)).toString('base64');
-    writeFileSync(join(dir, 'report.html'), renderHtml(report, shots));
+    writeProject(process.cwd(), join(dir, 'report.html'), renderHtml(report, shots));
     console.log(`wrote ${join(dir, 'report.html')}`);
     return;
   }
@@ -309,6 +310,9 @@ export async function main(argv = process.argv.slice(2)) {
   for (const u of urls) { try { new URL(u); } catch { usage(`not a URL: ${u}`); } }
 
   const outDir = resolve(opts.out ?? 'wrkr-report');
+  // Before anything is scanned, made or removed: no result goes through a link.
+  for (const f of ['report.json', 'report.html', 'report.sarif', 'interactions.json', 'evidence', 'explore/states.json']) ownPlace(process.cwd(), join(outDir, f));
+  for (const f of ['registry.json', 'ledger.jsonl']) ownPlace(resolve(opts.repo && existsSync(opts.repo) ? opts.repo : '.'), join(resolve(store ?? '.wrkr'), f));
   let provider, concurrency = 1;
   if (opts.explore || opts.explored) {
     const routes = Number(opts.routes ?? 12);
@@ -356,7 +360,6 @@ export async function main(argv = process.argv.slice(2)) {
     const { withInteractions } = await import('./interactions.js');
     const { REVEAL } = await import('../engine/flows/reveal.js');
     const { asLoaded } = await import('./states.js');
-    mkdirSync(outDir, { recursive: true });
     const file = join(outDir, 'interactions.json');
     if (existsSync(file)) unlinkSync(file);
     checked = withInteractions(provider ?? asLoaded, { file, viewport, runStates: maxRevealed, budget: { ...REVEAL, ...(revealMinutes ? { minutes: revealMinutes } : {}) }, submit: opts['submit-forms'] ? 'all' : provider ? 'world' : 'empty', log });
@@ -365,7 +368,7 @@ export async function main(argv = process.argv.slice(2)) {
   try {
     result = await scan({ url, urls, target: target ?? (urls.length > 1 ? `${new URL(url).origin} (${urls.length} pages)` : url), pages: provider ? urls.length : pages, byTemplate: !!opts['by-template'] && !provider, perTemplate: Number(opts['per-template'] ?? 3), viewport, outDir, formats, storeDir: resolve(store ?? '.wrkr'), log, checkOptions: { bestPractice: !!opts['best-practice'] }, ...(checked ? { provider: checked, concurrency } : {}) });
   } catch (e) {
-    console.error(`wrkr: scan failed: ${e.stack ?? e}`);
+    console.error(`wrkr: scan failed: ${e.sentence ? e.message : e.stack ?? e}`);
     process.exit(2);
   }
   const { report, written } = result;
@@ -403,7 +406,7 @@ export async function main(argv = process.argv.slice(2)) {
     try {
       flowFindings = await runFlowsCli({ urls: provider ? null : report.pages.filter((p) => p.status === 'ok').map((p) => p.url), statesFile: provider ? provider.spec?.args?.[0] ?? null : null, report: provider?.report ?? null, outDir, sr: !!opts.sr, log });
     } catch (e) {
-      console.error(`wrkr: flows failed: ${e.stack ?? e}`);
+      console.error(`wrkr: flows failed: ${e.sentence ? e.message : e.stack ?? e}`);
       process.exit(2);
     }
   }
@@ -462,7 +465,7 @@ async function fixCommand(rest, opts) {
       agent: opts.agent ? { ...(acp ? { provider: acp, byok: 'agent' } : {}), cap: opts['max-cost'] != null ? Number(opts['max-cost']) : null, batch: !!opts.batch, memory: opts['no-memory'] ? false : undefined, memoryFile: opts.memory ? resolve(opts.memory) : undefined } : null });
   } catch (e) {
     acp?.close();
-    console.error(`wrkr: fix failed: ${e.stack ?? e}`);
+    console.error(`wrkr: fix failed: ${e.sentence ? e.message : e.stack ?? e}`);
     process.exit(2);
   }
   acp?.close();

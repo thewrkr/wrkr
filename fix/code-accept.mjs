@@ -130,7 +130,7 @@ if (process.argv.includes('--deliver')) {
     row.expected = findingsOf(JSON.parse(fs.readFileSync(rep, 'utf8'))).map((x) => x.finding.dependency?.fixed_in).reduce((a, b) => newerVersion(a, b), null);
     row.labels = j?.fixes.map((f) => `${f.ecosystem}: ${f.label}`);
     row.pr = pr ? { base: pr.body.base, head: branch, title: pr.body.title } : null;
-    row.remoteManifest = branch ? sh('git', ['show', `${branch}:package.json`], bare).stdout.match(/"lodash": "[^"]*"/)?.[0] : null;
+    row.remoteManifest = branch ? sh('git', ['--git-dir=.', 'show', `${branch}:package.json`], bare).stdout.match(/"lodash": "[^"]*"/)?.[0] : null;
     row.treeClean = g(dir, 'status', '--porcelain', '--untracked-files=no') === '';
     row.pass = !!(j && j.fixes.length === 1 && j.fixes[0].label === 'proven' && pr && pr.body.base === 'change' && row.remoteManifest === `"lodash": "${row.expected}"` && row.treeClean);
     results.push(row);
@@ -144,9 +144,9 @@ if (process.argv.includes('--deliver')) {
     let j = null; try { j = JSON.parse(r.stdout); } catch { row.error = (r.stderr || r.stdout).slice(-800); }
     row.labels = j?.fixes.map((f) => f.label);
     row.delivered = j?.fixes[0]?.delivered ?? null;
-    const remote = sh('git', ['show', 'change:src/users.js'], bare).stdout;
+    const remote = sh('git', ['--git-dir=.', 'show', 'change:src/users.js'], bare).stdout;
     row.remoteHasConcat = /\+\s*req\.query\.name/.test(remote);
-    row.pass = !!(j && j.fixes[0]?.label === 'proven' && row.delivered?.pushed && !row.remoteHasConcat && g(bare, 'rev-parse', 'change') === row.delivered.commit);
+    row.pass = !!(j && j.fixes[0]?.label === 'proven' && row.delivered?.pushed && !row.remoteHasConcat && g(bare, '--git-dir=.', 'rev-parse', 'change') === row.delivered.commit);
     const usd = j?.cost ?? 0;
     if (spendFile && usd > 0) fs.appendFileSync(spendFile, `${JSON.stringify({ t: new Date().toISOString(), ws: 'fix-all', what: `wrkr fix --commit acceptance (${ai})`, usd: Math.round(usd * 1e4) / 1e4 })}\n`);
     results.push(row);

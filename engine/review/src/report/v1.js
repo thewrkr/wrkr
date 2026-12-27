@@ -49,7 +49,7 @@ export function toReport(r, { createdAt = new Date() } = {}) {
       repo: r.repo ?? null, mode: r.mode, pr_title: r.pr?.title ?? null,
       walkthrough: r.summary?.walkthrough || [], files: r.summary?.files || [], assessment: r.summary?.assessment ?? null, incremental: r.incremental ?? null, learnings_applied: r.summary?.learnings_applied ?? 0, files_reviewed: r.summary?.files_reviewed ?? 0, units: r.summary?.units || [],
       suggestions: r.suggestions || [], bloat: r.bloat || [], blast_radius: r.blast_radius || null, tokens: r.cost?.tokens || null,
-      ...(r.verification ? { verification: r.verification } : {}), stats: r.stats || {},
+      ...(r.verification ? { verification: r.verification } : {}), ...(r.new_files ? { new_files: r.new_files } : {}), stats: r.stats || {},
     },
   };
 }

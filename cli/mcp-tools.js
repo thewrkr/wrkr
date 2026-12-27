@@ -10,10 +10,11 @@
 // served as an MCP resource. The binaries' JSON and the Cloud API are specified in docs/MCP.md.
 import { z } from 'zod';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve, basename } from 'node:path';
 import { createRequire } from 'node:module';
-import { readConfig, which, gitRoot } from './start.js';
+import { readConfig, wrkrConfig, gitRoot } from './start.js';
+import { liesInProject, newFiles, ownPlace, readOwn, which, writeProject } from '../engine/project.js';
 import { prefixed } from './runs.js';
 import { Cloud, CloudError, cloudConfig } from './cloud.js';
 
@@ -29,10 +30,11 @@ export function defaultDeps({ root = process.cwd(), env = process.env, where = '
   return {
     root, env,
     // Who runs the AI: resolved once per process (cli/ai).
+    // flag: what a tool call asked for. Only what stands on the command line too is the user's own word.
     resolveAi: async ({ flag } = {}) => {
       if (!flag && aiCache) return aiCache;
       const { aiFor } = await import('./ai/index.js');
-      const r = await aiFor({ root, env, flag: flag ?? aiFlag, interactive, ask, cloud: cloud() });
+      const r = await aiFor({ root, env, flag: flag ?? aiFlag, typed: !flag || flag === aiFlag, interactive, ask, cloud: cloud() });
       if (!flag) aiCache = r;
       return r;
     },
@@ -50,7 +52,7 @@ export function defaultDeps({ root = process.cwd(), env = process.env, where = '
     scan: async (opts) => (await import('./scan.js')).scan(opts),
     agentReadiness: async (opts) => (await import('../engine/agent/run.js')).agentReadiness(opts),
     verify: async (opts) => (await import('./verify/index.js')).verifyLocal(opts),
-    serveDir: async (dir) => { const p = await import('../fix/prove.js'); return p.serve(p.serveDir(dir)); },
+    serveDir: async (dir) => { const p = await import('../fix/prove.js'); const at = p.serveDir(dir); if (!liesInProject(dir, at)) throw new Error(`${at} is a link that leads out of the project`); return p.serve(at); },
     runFix: async (opts) => (await import('../fix/index.js')).runFix(opts),
     exec,
     findBin: (name) => which(name, env),
@@ -85,12 +87,11 @@ export const latestFile = (root, area) => join(root, '.wrkr', 'latest', `${area}
 
 export function readLatest(root, area) {
   const f = latestFile(root, area);
-  return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null;
+  return existsSync(f) ? JSON.parse(readOwn(root, f)) : null;
 }
 
 function saveLatest(root, area, data) {
-  mkdirSync(join(root, '.wrkr', 'latest'), { recursive: true });
-  writeFileSync(latestFile(root, area), JSON.stringify({ area, date: new Date().toISOString(), ...data }, null, 1));
+  writeProject(root, latestFile(root, area), JSON.stringify({ area, date: new Date().toISOString(), ...data }, null, 1));
 }
 
 // ---- helpers ----
@@ -134,7 +135,7 @@ function gitInfo(dir) {
 }
 const gitSync = (bin, args, cwd) => spawnSync(bin, args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 
-// The review / security binary: an explicit path (env, .wrkr.yml), else wrkr-<area> on PATH.
+// The review / security binary: an explicit path (env), else wrkr-<area> on PATH.
 // A path to the Rust `wrkr` itself is called with the area as its subcommand (`wrkr review`).
 // The review tool also ships as an npm package (@thewrkr/review): installed next to the wrkr,
 // it runs on this same Node, no PATH needed.
@@ -153,12 +154,13 @@ export function packageBin(area) {
 /** The review tool for a terminal command (wrkr setup). */
 export function reviewBinary() { return binaryFor(defaultDeps(), 'review'); }
 
-// Order: an explicit path (WRKR_<AREA>_BIN, .wrkr.yml review.bin / security.bin), then the npm
-// package installed with the wrkr (@thewrkr/review, @thewrkr/security: no PATH needed), then
-// wrkr-<area> on PATH (a standalone install).
+// Order: an explicit path (WRKR_<AREA>_BIN), then the npm package installed with the wrkr
+// (@thewrkr/review, @thewrkr/security: no PATH needed), then wrkr-<area> on PATH (a standalone install).
+// A program that .wrkr.yml names (review.bin, security.bin) is the project's choice, not the user's: not started.
 function binaryFor(deps, area) {
-  const cfg = readConfig(deps.root);
-  const given = deps.env[`WRKR_${area.toUpperCase()}_BIN`] || cfg[`${area}_bin`];
+  const env = `WRKR_${area.toUpperCase()}_BIN`, given = deps.env[env];
+  const theirs = wrkrConfig(deps.root).effective[area]?.bin;
+  if (theirs && !given) (deps.log ?? ((s) => process.stderr.write(`wrkr: ${s}\n`)))(`${area}.bin in .wrkr.yml (${theirs}) is not used: a project does not choose a program on your computer. To use it, set ${env} in your shell.`);
   if (!given) {
     const js = deps.findPackageBin?.(area);
     if (js) return /\.[cm]?js$/i.test(js) ? { bin: process.execPath, pre: [js] } : { bin: js, pre: [] };
@@ -248,7 +250,13 @@ function explainText(hit) {
 
 // ---- the tools ----
 
+const ELSEWHERE = 'A text in a project can ask for one, so wrkr looks only at the project it was started in: start it there.';
+
 export function makeTools(deps) {
+  // A path a coding agent names. (What the user types comes from the command line, past the schema.)
+  const inProject = (what) => z.string().refine((p) => liesInProject(deps.root, resolve(deps.root, p)), `This path is not there, or leads out of the project. ${ELSEWHERE}`).optional().describe(what);
+  // A branch, commit or pull request a coding agent names: never an option of git's or of our own tools (--md=<file>).
+  const notOption = (what) => z.string().refine((v) => !v.startsWith('-'), 'This is no branch, commit or pull request: it starts with "-".').optional().describe(what);
   const where = z.enum(['auto', 'local', 'cloud']).optional().describe('auto (default): the wrkr Cloud when WRKR_API_KEY is set and the target is reachable from it, else this machine');
 
   async function browserOk() {
@@ -264,8 +272,8 @@ export function makeTools(deps) {
     description: 'Fix one finding (id) or every code review / security finding of a report file (report). The patch is written by your own AI (your coding agent over ACP first, e.g. agent "claude"; else your key or endpoint), then proven on a copy of the repository: a small test fails before and passes after, the build and typecheck stay green, and for security the finding no longer fires on a re-scan. Each fix comes back as "proven", "generated but not proven" (with why) or "suggestion", with its diff. Nothing is written unless apply=true (only proven fixes are applied; apply_unproven=true also applies the not-proven ones).',
     schema: {
       id: z.string().min(4).optional().describe('finding id (from wrkr check, review_change or scan_security)'),
-      report: z.string().optional().describe('a report file (wrkr.report/v1 JSON): fix all its review and security findings (or only id)'),
-      path: z.string().optional().describe('repository folder (default: the current project)'),
+      report: inProject('a report file (wrkr.report/v1 JSON): fix all its review and security findings (or only id)'),
+      path: inProject('repository folder (default: the current project)'),
       agent: z.string().regex(AGENT_ID).optional().describe(`write the patch with this coding agent on this computer (no key): ${AGENT_NAMES.join(', ')}`),
       apply: z.boolean().optional().describe('apply proven fixes to the working tree (default false: diff only)'),
       apply_unproven: z.boolean().optional().describe('with apply: also apply fixes that were generated but not proven'),
@@ -335,7 +343,8 @@ export function makeTools(deps) {
         if (app) {
           const dir = resolve(deps.root, app);
           if (!existsSync(dir) || !statSync(dir).isDirectory()) return problem(`No such folder: ${dir}`);
-          served = await deps.serveDir(dir);
+          if (!liesInProject(deps.root, dir)) return problem(`${app} is a folder outside this project. ${ELSEWHERE}`);
+          try { served = await deps.serveDir(dir); } catch (e) { return problem(e.message); }
           url = served.url;
         }
         try {
@@ -351,8 +360,10 @@ export function makeTools(deps) {
           for (const f of report.findings.slice(0, 15)) L.push(`- [${f.kind}, ${f.level}] ${f.explanation?.title ?? f.rule} (WCAG ${f.sc.join(', ') || 'best practice'}): ${f.locator}  id: ${f.fingerprint.slice(0, 12)}`);
           if (report.findings.length > 15) L.push(`... and ${report.findings.length - 15} more (resource wrkr://report/accessibility).`);
           if (ok === 0) L.push('No page could be checked, so this run proves nothing.');
+          const newOnes = app ? newFiles(resolve(deps.root, app)) : '', kept = served?.kept?.() ?? '';
+          L.push(...[newOnes, kept].filter(Boolean));
           L.push(`Full report: ${join(outDir, 'report.html')}`);
-          return result(L.join('\n'), { summary: s, pages: report.pages.map((p) => ({ key: p.key, status: p.status, fail: p.fail, review: p.review, ...(p.error && { error: p.error }) })), findings: report.findings.slice(0, 50).map((f) => ({ id: f.fingerprint, rule: f.rule, kind: f.kind, level: f.level, sc: f.sc, locator: f.locator, states: f.states, delta: f.delta })) });
+          return result(L.join('\n'), { summary: s, new_files: newOnes, not_given: kept, pages: report.pages.map((p) => ({ key: p.key, status: p.status, fail: p.fail, review: p.review, ...(p.error && { error: p.error }) })), findings: report.findings.slice(0, 50).map((f) => ({ id: f.fingerprint, rule: f.rule, kind: f.kind, level: f.level, sc: f.sc, locator: f.locator, states: f.states, delta: f.delta })) });
         } finally {
           served?.close();
         }
@@ -391,9 +402,9 @@ export function makeTools(deps) {
       title: 'Review code changes',
       description: 'Review the changes in a git working tree (against a base branch) or a pull request for bugs, risky changes and broken conventions. Runs the wrkr-review tool here (with your own key, or your own coding agent over ACP), or in the wrkr Cloud. With no AI set up, returns the packed context and instructions so you (the calling agent) write the review with your own model.',
       schema: {
-        path: z.string().optional().describe('repository folder (default: the current project)'),
-        base: z.string().optional().describe('base ref to compare with (default: the tool\'s own, usually the default branch)'),
-        pr: z.string().optional().describe('pull request number or URL instead of local changes'),
+        path: inProject('repository folder (default: the current project)'),
+        base: notOption('base ref to compare with (default: the tool\'s own, usually the default branch)'),
+        pr: notOption('pull request number or URL instead of local changes'),
         agent: z.string().regex(AGENT_ID).optional().describe(`run the AI on this coding agent on this computer over ACP (no key; its own plan pays): ${AGENT_NAMES.join(', ')}, or any installed ACP-registry agent id`),
         where,
       },
@@ -406,9 +417,9 @@ export function makeTools(deps) {
       title: 'Scan for security problems',
       description: 'Find security problems (injection, secrets, unsafe APIs, vulnerable patterns) in a repository folder or in a diff. Runs the wrkr-security tool here, or in the wrkr Cloud.',
       schema: {
-        path: z.string().optional().describe('repository folder (default: the current project)'),
+        path: inProject('repository folder (default: the current project)'),
         diff: z.string().optional().describe('a unified diff to scan instead of the whole folder'),
-        pr: z.string().optional().describe('pull request number or URL'),
+        pr: notOption('pull request number or URL'),
         where,
       },
       async run({ path, diff, pr, where: w }) {
@@ -423,10 +434,10 @@ export function makeTools(deps) {
         start: z.string().optional().describe('the command that runs the app, e.g. "npm run dev" (it gets a free PORT); the wrkr runs it for head and for the base'),
         url: z.string().optional().describe('the change already running, e.g. http://localhost:3000 (then base_url, or no comparison)'),
         base_url: z.string().optional().describe('the base already running, to compare with'),
-        base: z.string().optional().describe('the branch or commit to compare with (default: the default branch)'),
+        base: notOption('the branch or commit to compare with (default: the default branch)'),
         goal: z.string().optional().describe('what the change should do, in plain words'),
-        path: z.string().optional().describe('repository folder (default: the current project)'),
-        pr: z.string().optional().describe('pull request number or URL (the wrkr Cloud)'),
+        path: inProject('repository folder (default: the current project)'),
+        pr: notOption('pull request number or URL (the wrkr Cloud)'),
         agent: z.string().regex(AGENT_ID).optional().describe(`run the AI on this coding agent on this computer over ACP: ${AGENT_NAMES.join(', ')}`),
         ai: z.string().optional().describe('who runs the AI: auto, agent[:name], key, endpoint[:url], none'),
         where,
@@ -460,7 +471,9 @@ export function makeTools(deps) {
         } catch (e) {
           return { ...problem(`Test & verify could not run: ${e.message}`), exitCode: 2 };
         } finally { try { provider?.close?.(); } catch { /* gone */ } }
-        if (r.skipped) return result(`Nothing to verify: ${r.skipped}.`, r);
+        const unseen = newFiles(dir);
+        if (unseen) r.notes.push(unseen);
+        if (r.skipped) return result(`Nothing to verify: ${r.skipped}.${unseen && ` ${unseen}`}`, r);
         if (!provider && ai.source !== 'none') r.notes.push(`The AI source ${ai.source} is not used by test & verify on this computer; it ran without AI (set up a coding agent or a key, see \`wrkr ai\`).`);
         saveLatest(deps.root, 'verify', { where: 'local', target: dir, result: r });
         await deps.record?.('verify', r, ai);
@@ -494,7 +507,7 @@ export function makeTools(deps) {
       description: 'Get a fix for a finding. Accessibility: the wrkr builds the repository, applies its fixes, re-checks, and keeps only fixes proven by measurement (path is the repository; slow). Review/security: the patch the tool proposed. apply=true also applies a proven patch to the working tree.',
       schema: {
         id: z.string().min(4).describe('finding id'),
-        path: z.string().optional().describe('repository folder (default: the current project)'),
+        path: inProject('repository folder (default: the current project)'),
         apply: z.boolean().optional().describe('apply the patch to the working tree (default false: return it only)'),
         use_model: z.boolean().optional().describe('accessibility: also let the fix agent write fixes with your own model key (ANTHROPIC_API_KEY; costs model calls). Default false: rule-based fixes only'),
         where,
@@ -529,7 +542,7 @@ export function makeTools(deps) {
         const r = await deps.runFix({ repo: dir, out, paths: pagesOf.length ? pagesOf : ['/'], pages: Math.max(1, pagesOf.length), viewport: { width: 1280, height: 800 }, apply: false, maxIsolation: 15, keepWork: false, log: deps.log, agent: use_model ? {} : null });
         const rec = r.fixes.find((x) => x.fingerprint === hit.finding.fingerprint);
         const patchFile = join(out, 'fixes.patch');
-        const patchText = existsSync(patchFile) ? readFileSync(patchFile, 'utf8') : '';
+        const patchText = existsSync(patchFile) ? readOwn(deps.root, patchFile) : '';
         if (!rec) return result(`${explainText(hit)}\n\nThe fix run did not see this finding on the rebuilt copy (it checked ${r.pages.join(', ')}). Report: ${join(out, 'FIXES.md')}`);
         if (!rec.status.startsWith('proven')) return result(`${explainText(hit)}\n\nNo proven fix: ${rec.status}${rec.why ? ` (${rec.why})` : ''}.${rec.advice ? `\nAdvice: ${rec.advice}` : ''}\nReport: ${join(out, 'FIXES.md')}`);
         if (apply) return applyPatch(deps, dir, patchText, id);
@@ -539,30 +552,32 @@ export function makeTools(deps) {
     {
       name: 'check_change',
       title: 'Check a change (review + security)',
-      description: 'The one call for an agent loop: review and security on the current changes (working tree vs base, or a pull request). Returns {findings:[{id, check, file, line, severity, how_checked, fix}]}; fix them and call again until it is clean. With no AI set up, the review part comes back as a hand-off pack (handoff) for you to reason over with your own model.',
+      description: 'The one call for an agent loop: review and security on the current changes (working tree vs base, or a pull request). Returns {findings:[{id, check, file, line, severity, how_checked, fix}]}; fix them and call again until it finds nothing. New files (new_files) are not looked at: git add those that belong to the change, never one with secrets; the others keep it from being clean, and may stay. With no AI set up, the review part comes back as a hand-off pack (handoff) for you to reason over with your own model.',
       schema: {
-        path: z.string().optional().describe('repository folder (default: the current project)'),
-        base: z.string().optional().describe('base ref to compare with (default: the default branch)'),
-        pr: z.string().optional().describe('pull request number or URL instead of local changes'),
+        path: inProject('repository folder (default: the current project)'),
+        base: notOption('base ref to compare with (default: the default branch)'),
+        pr: notOption('pull request number or URL instead of local changes'),
         agent: z.string().regex(AGENT_ID).optional().describe(`run the review's AI on this coding agent on this computer (no key): ${AGENT_NAMES.join(', ')}, or any installed ACP-registry agent id`),
       },
       async run({ path, base, pr, agent }) {
         const rv = await codeTool(deps, 'review', { path, base, pr, agent, where: 'local' });
         const sc = await codeTool(deps, 'security', { path, base, pr, where: 'local' });
         const parse = (r) => { try { return r.content[1] ? JSON.parse(r.content[1].text) : null; } catch { return null; } };
-        const out = { findings: [], checks: {} };
+        const out = { findings: [], checks: {}, new_files: pr ? '' : newFiles(resolve(deps.root, path ?? '.')) };
         for (const [check, r] of [['review', rv], ['security', sc]]) {
           const data = parse(r);
           if (r.isError) { out.checks[check] = { status: 'could not run', why: r.content[0].text }; continue; }
           if (data?.handoff) { out.checks[check] = { status: 'handed to you' }; out.handoff = data; continue; }
           const fs = (data?.findings ?? []).map((f) => ({ id: f.id, check, file: f.file ?? null, line: f.line ?? null, severity: f.severity ?? 'info', title: f.title ?? f.rule ?? 'finding', how_checked: f.how_checked ?? f.confidence ?? (f.verified ? 'verified' : 'suspected'), fix: f.fix?.patch ?? f.fix?.description ?? null }));
           out.findings.push(...fs);
-          out.checks[check] = { status: fs.length ? 'problems' : 'clean', count: fs.length };
+          out.checks[check] = { status: fs.length ? 'problems' : out.new_files ? 'nothing found in the files git has' : 'clean', count: fs.length };
         }
         const order = ['critical', 'high', 'medium', 'low', 'info'];
         out.findings.sort((a, b) => order.indexOf(a.severity) - order.indexOf(b.severity));
-        out.clean = !out.findings.length && !out.handoff && Object.values(out.checks).every((c) => c.status === 'clean');
-        const L = [out.clean ? 'Clean: review and security found nothing in this change.' : `${out.findings.length} problem(s) in this change.`];
+        const nothing = Object.values(out.checks).every((c) => c.count === 0);
+        out.clean = nothing && !out.new_files;
+        const L = [out.clean ? 'Clean: review and security found nothing in this change.' : nothing ? 'Nothing was found in the files git has. If no new file belongs to the change, you are done.' : `${out.findings.length} problem(s) in this change.`];
+        if (out.new_files) L.unshift(out.new_files);
         for (const [c, s] of Object.entries(out.checks)) L.push(`${c}: ${s.status}${s.why ? ` (${s.why.split('\n')[0]})` : ''}`);
         for (const f of out.findings.slice(0, 20)) L.push(`- [${f.severity}] ${f.check}: ${f.title}${f.file ? ` (${f.file}${f.line ? `:${f.line}` : ''})` : ''}  id: ${f.id}`);
         if (out.handoff) L.push('The review is handed to you: see "handoff" (instructions, prompt, output_schema).');
@@ -701,7 +716,7 @@ export async function shipFixes(deps, dir, fixes, { mode, prNumber = null, title
 
 export function codeFixSummary(r) {
   const n = (l) => r.fixes.filter((f) => f.label === l).length;
-  return `${r.fixes.length} finding(s): ${n('proven')} proven, ${n('generated but not proven')} generated but not proven, ${n('suggestion')} suggestion(s). AI: ${r.ai}; cost $${(r.cost ?? 0).toFixed(4)}.`;
+  return `${r.fixes.length} finding(s): ${n('proven')} proven, ${n('generated but not proven')} generated but not proven, ${n('suggestion')} suggestion(s). AI: ${r.ai}; cost $${(r.cost ?? 0).toFixed(4)}.${newFiles(r.dir).replace(/^(?=.)/, '\n')}`;
 }
 
 async function applyPatch(deps, dir, patch, id) {
@@ -718,10 +733,12 @@ async function codeTool(deps, area, { path, base, pr, diff, agent, ai: aiFlag, w
   if (place === 'no-key') return problem(NO_KEY);
   if (place === 'cloud') {
     const git = gitRoot(dir) ? gitInfo(dir) : {};
-    const localDiff = !pr && !diff && gitRoot(dir) ? gitSync('git', ['diff', base ?? 'HEAD'], dir).stdout : undefined;
+    const localDiff = !pr && !diff && gitRoot(dir) ? gitSync('git', ['diff', '--end-of-options', base ?? 'HEAD', '--'], dir).stdout : undefined; // (a base is never an option of git's, like --output)
     return inCloud(deps, tool, { pr, base, diff: diff ?? localDiff, repo: git.remote ?? null, head: git.head ?? null });
   }
   if (!existsSync(dir)) return problem(`No such folder: ${dir}`);
+  for (const f of [`latest/${area}.json`, 'runs']) ownPlace(deps.root, join('.wrkr', f)); // before the work, and what it costs, starts
+  const unseen = pr || diff ? '' : newFiles(dir).replace(/^(?=.)/, '\n');
   // Who runs the AI (review; security's scan needs none): agent -> key -> endpoint -> credits -> none.
   let ai = { source: 'none', label: 'no AI needed', env: {} };
   if (area === 'review' && deps.resolveAi) {
@@ -730,7 +747,7 @@ async function codeTool(deps, area, { path, base, pr, diff, agent, ai: aiFlag, w
   // The team's written rules (AGENTS.md, CLAUDE.md, .cursorrules, Copilot/Cursor rules, REVIEW.md,
   // review.instructions), scoped to the changed files: passed to the review as its rules (cli/rules.js).
   let rulesCfg = null;
-  if (area === 'review') { try { rulesCfg = (await import('./rules.js')).reviewConfigWithRules(dir, { base, pr }); } catch (e) { deps.log?.(`review rules: ${e.message}`); } }
+  if (area === 'review') { try { rulesCfg = (await import('./rules.js')).reviewConfigWithRules(dir, { base, pr }); } catch (e) { return { ...problem(`The team's rules cannot be given to the review, so it did not run: ${e.message}`), exitCode: 2 }; } }
   const withRules = rulesCfg ? ['--config', rulesCfg.file] : [];
   const args = ['--json', '--path', dir, ...withRules, ...(base ? ['--base', base] : []), ...(pr ? ['--pr', pr] : []), ...(diff ? ['--diff', '-'] : []), ...(area === 'review' && ai.source === 'none' ? ['--no-llm'] : [])];
   // Review with no AI set up anywhere: the caller is an agent with its own model, so hand it the
@@ -739,12 +756,15 @@ async function codeTool(deps, area, { path, base, pr, diff, agent, ai: aiFlag, w
     const pack = await runBinary(deps, area, ['context', '--json', '--path', dir, ...withRules, ...(base ? ['--base', base] : []), ...(pr ? ['--pr', pr] : [])], { cwd: dir, raw: true });
     if (pack.missing) return problem(notInstalled(area));
     let data = null; try { data = JSON.parse(pack.stdout); } catch { /* below */ }
-    if (data?.prompt) return result(`No AI is set up for the wrkr review, so please do the review yourself: follow "instructions", read "prompt", and answer with JSON matching "output_schema". The free static results (checked facts, bloat, blast radius) are in "static". To have the wrkr run it instead: pass agent (e.g. "claude"), or run \`wrkr ai\`.`, { handoff: true, ...data });
+    if (data?.prompt) rulesCfg?.done();
+    if (data?.prompt) return result(`No AI is set up for the wrkr review, so please do the review yourself: follow "instructions", read "prompt", and answer with JSON matching "output_schema". The free static results (checked facts, bloat, blast radius) are in "static". To have the wrkr run it instead: pass agent (e.g. "claude"), or run \`wrkr ai\`.${unseen}`, { handoff: true, ...data });
   }
   const r = await runBinary(deps, area, args, { cwd: dir, input: diff, env: ai.env });
+  rulesCfg?.done();
   if (r.missing) return problem(notInstalled(area));
   if (r.error) return problem(r.error);
   if (rulesCfg) r.data.rules = rulesCfg.sources;
+  if (r.data.verification?.note) deps.log?.(`Repro tests: ${r.data.verification.note}`);
   // No AI: the review did not run. The few checks that need none (secrets, eval) still look at what changed.
   const noAi = area === 'review' && ai.source === 'none';
   if (noAi && !pr && !diff) {
@@ -758,6 +778,8 @@ async function codeTool(deps, area, { path, base, pr, diff, agent, ai: aiFlag, w
       const L = deps.lint ? await deps.lint(dir, { base: r.data.target?.base ?? base, review: r.data.findings }) : (await import('./linters.js')).lintChange(dir, { base: r.data.target?.base ?? base, review: r.data.findings });
       r.data.findings.push(...L.findings);
       r.data.linters = { ran: L.ran, skipped: L.skipped };
+      const theirs = L.skipped.filter((x) => x.needsYes).map((x) => x.tool);
+      if (theirs.length) deps.log?.(`Not run: ${theirs.join(', ')}, which this project brings itself. If the user knows this project, they can say yes to it once: wrkr trust`);
       const parts = [...L.ran.map((x) => `${x.tool} ${x.kept} on changed lines${x.problems > x.kept ? ` (${x.problems} in the files)` : ''}`), ...L.skipped.map((x) => `${x.tool} not run (${x.why})`)];
       if (parts.length) lintLine = `\nLinters: ${parts.join('; ')}.${L.findings.length < L.ran.reduce((n, x) => n + x.kept, 0) ? ' Repeats of the review dropped.' : ''}`;
     } catch (e) { deps.log?.(`linters: ${e.message}`); }
@@ -765,7 +787,7 @@ async function codeTool(deps, area, { path, base, pr, diff, agent, ai: aiFlag, w
   saveLatest(deps.root, area, { where: 'local', target: pr ?? dir, result: r.data });
   await deps.record?.(area, r.data, ai, { pr, noAi });
   const rulesLine = rulesCfg ? `\nTeam rules used: ${rulesCfg.sources.map((x) => `${x.file}${x.scope !== 'all files' ? ` (${x.scope})` : ''}${x.base ? ' [base version]' : ''}`).join(', ')}.` : '';
-  return result(`${summarizeCode(area, r.data)}${area === 'review' ? `\nAI: ${ai.label}.${noAi ? ' The AI review did not run: only secrets and eval were checked.' : ''}${rulesLine}${lintLine}` : ''}`, r.data);
+  return result(`${summarizeCode(area, r.data)}${unseen}${area === 'review' ? `\nAI: ${ai.label}.${noAi ? ' The AI review did not run: only secrets and eval were checked.' : ''}${rulesLine}${lintLine}` : ''}`, r.data);
 }
 
 // MCP resources: the latest report of each area.

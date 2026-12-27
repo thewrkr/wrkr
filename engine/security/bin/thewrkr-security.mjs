@@ -9,6 +9,7 @@
 //   npx @thewrkr/security explain --report r.json --id <finding id>
 // Every other flag goes to the engine binary, prebuilt for this platform (no Rust needed).
 
+import "../../project.js";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";

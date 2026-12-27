@@ -1,6 +1,6 @@
 {
   "name": "thewrkr",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "the wrkr: code review, test & verify, security, accessibility and agent readiness, on your laptop, in CI and in your coding agent (MCP). One command: wrkr.",
   "license": "Apache-2.0",
   "author": "The wrkr Authors",
@@ -123,7 +123,7 @@
     "browsers": "node cli/accessibility.js install-browser",
     "test:cli": "node cli/test.mjs",
     "test:githost": "node --test cli/githost.test.mjs",
-    "test:agent": "node --test engine/agent/hygiene.test.mjs engine/agent/interfaces.test.mjs engine/agent/meaningful.test.mjs engine/agent/agent.test.mjs",
+    "test:agent": "node --test engine/env.test.mjs engine/project.test.mjs engine/agent/hygiene.test.mjs engine/agent/interfaces.test.mjs engine/agent/meaningful.test.mjs engine/agent/agent.test.mjs",
     "agent:tasks": "node engine/agent/tasks/run.mjs",
     "test:fix": "node fix/test.mjs",
     "test:wall": "node --test engine/state/wall.test.mjs",
@@ -136,7 +136,7 @@
     "test:mcp": "node --test cli/mcp.test.mjs",
     "test:worlds": "node --test --test-concurrency=4 engine/worlds-*/test/*.test.mjs",
     "test:world-e2e": "WRKR_WORLD_E2E=1 node --test cli/verify/world-e2e.test.mjs",
-    "test:ws5": "node --test engine/config/test/config.test.mjs cli/ai/ai.test.mjs cli/wrkr.test.mjs cli/pr-surface.test.mjs cli/action.test.mjs cli/verify/verify.test.mjs cli/verify/world.test.mjs cli/rules.test.mjs cli/hooks.test.mjs cli/preview.test.mjs cli/linters.test.mjs cli/root-cause.test.mjs cli/githost/http.test.mjs cli/ai/allow.test.mjs cli/walkthrough.test.mjs cli/friction.test.mjs cli/verify/walk.test.mjs cli/finding-ref.test.mjs report/rules.test.mjs",
+    "test:ws5": "node --test cli/looking.test.mjs engine/config/test/config.test.mjs cli/ai/ai.test.mjs cli/wrkr.test.mjs cli/pr-surface.test.mjs cli/action.test.mjs cli/verify/verify.test.mjs cli/verify/world.test.mjs cli/rules.test.mjs cli/hooks.test.mjs cli/preview.test.mjs cli/linters.test.mjs cli/root-cause.test.mjs cli/githost/http.test.mjs cli/ai/allow.test.mjs cli/walkthrough.test.mjs cli/friction.test.mjs cli/verify/walk.test.mjs cli/finding-ref.test.mjs report/rules.test.mjs",
     "test:review": "npm test --prefix engine/review",
     "test:security": "npm test --prefix engine/security",
     "test:security-engine": "cargo test --manifest-path engine/security/crate/Cargo.toml",
@@ -170,11 +170,11 @@
   "optionalDependencies": {
     "openai": "^7.50.0",
     "typescript": "5.9",
-    "@thewrkr/security-linux-x64": "1.0.0",
-    "@thewrkr/security-linux-arm64": "1.0.0",
-    "@thewrkr/security-darwin-arm64": "1.0.0",
-    "@thewrkr/security-darwin-x64": "1.0.0",
-    "@thewrkr/security-win32-x64": "1.0.0"
+    "@thewrkr/security-linux-x64": "1.0.1",
+    "@thewrkr/security-linux-arm64": "1.0.1",
+    "@thewrkr/security-darwin-arm64": "1.0.1",
+    "@thewrkr/security-darwin-x64": "1.0.1",
+    "@thewrkr/security-win32-x64": "1.0.1"
   },
   "workspaces": [
     "engine/worlds",

@@ -18,6 +18,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { ownPlace, projectEnv, projectFile } from '../engine/project.js';
 
 export const LABEL = { proven: 'proven', unproven: 'generated but not proven', suggestion: 'suggestion' };
 const CODE_AREAS = ['review', 'security', 'verify'];
@@ -101,7 +102,7 @@ function run(cmd, args, { cwd, timeoutMs = 10 * 60_000, env } = {}) {
   const shell = process.platform === 'win32' && /^(npm|npx|pnpm|yarn)$/.test(cmd);
   const t0 = Date.now();
   // A test runner's own context (NODE_TEST_CONTEXT) would make a child `node --test` report to it and exit 0.
-  const e = { ...process.env, CI: '1', FORCE_COLOR: '0', ...env };
+  const e = projectEnv({ CI: '1', FORCE_COLOR: '0', ...env });
   delete e.NODE_TEST_CONTEXT;
   const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', timeout: timeoutMs, shell, windowsHide: true, env: e, maxBuffer: 64 * 1024 * 1024 });
   const out = `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? `\n${r.error.message}` : ''}`;
@@ -200,7 +201,7 @@ export function suiteWorse(before, after) {
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.wrkr', 'dist', 'build', '.next', '.nuxt', 'coverage', '__pycache__', '.venv', 'venv']);
 
 function listFiles(root) {
-  const g = spawnSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
+  const g = spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
   if (g.status === 0) return g.stdout.split('\0').filter((f) => f && !f.split('/').some((p) => SKIP_DIRS.has(p)) && fs.existsSync(path.join(root, f)));
   const out = [];
   const walk = (rel) => {
@@ -215,7 +216,7 @@ function listFiles(root) {
 
 /** A copy of the repository's files (node_modules linked, not copied). */
 export function copyRepo(root, dest = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-fix-'))) {
-  const files = listFiles(root);
+  const files = listFiles(root).filter((f) => projectFile(root, f));
   for (const f of files) {
     const to = path.join(dest, f);
     fs.mkdirSync(path.dirname(to), { recursive: true });
@@ -282,7 +283,7 @@ export function buildPrompt({ area, finding, dir, files, feedback }) {
   const shown = new Set();
   const parts = [];
   const add = (rel) => {
-    if (!rel || shown.has(rel)) return;
+    if (!files.includes(rel) || shown.has(rel)) return; // a finding names it: only what the copy was made of
     const s = readSome(dir, rel);
     if (s == null) return;
     shown.add(rel);
@@ -353,7 +354,7 @@ export async function modelFor(ai, { cwd, log = () => {} } = {}) {
   }
   if (ai?.source === 'key' || ai?.source === 'endpoint') {
     const llm = await import('#review/src/model/llm.js');
-    if (ai.source === 'endpoint' && ai.endpoint) { process.env.ANTHROPIC_BASE_URL = ai.endpoint; llm.resetClient(); }
+    if (ai.source === 'endpoint') llm.useEndpoint(ai.endpoint); else llm.resetClient();
     const ledger = new llm.Ledger();
     const model = process.env.WRKR_FIX_MODEL || 'claude-opus-5-5';
     return {
@@ -591,6 +592,7 @@ export function applyFix(root, fix, { eol = false } = {}) {
     const p = path.join(root, rel);
     const now = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null;
     if (now !== before && !(eol && lf(now) === lf(before))) return { ok: false, why: `${rel} changed since the fix was made; run wrkr fix again` };
+    if (now === null) ownPlace(root, rel); // a new file, through no link
     crlf[rel] = eol && now != null && now.includes('\r\n') && !(before ?? '').includes('\r\n');
   }
   for (const [rel, [, after]] of Object.entries(fix.changed)) {

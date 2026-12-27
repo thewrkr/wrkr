@@ -2,6 +2,7 @@
 // as PORT, until a page answers. The address is the one the command prints, else localhost:PORT.
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
+import { projectEnv } from '../../engine/project.js';
 
 export function freePort() {
   return new Promise((res, rej) => {
@@ -38,7 +39,7 @@ export function killTree(child) {
  * Start `cmd` in `cwd` and wait for it to serve. Returns { url, port, stop, output }.
  * The app gets PORT (and the usual HOST/BROWSER quieting) in its environment.
  */
-export async function startApp({ cmd, cwd, name = 'app', env = process.env, timeoutMs = 180_000, log = () => {} }) {
+export async function startApp({ cmd, cwd, name = 'app', env = projectEnv(), timeoutMs = 180_000, log = () => {} }) {
   const port = await freePort();
   const child = spawn(cmd, { cwd, shell: true, detached: process.platform !== 'win32', windowsHide: true, env: { ...env, PORT: String(port), BROWSER: 'none', FORCE_COLOR: '0', CI: env.CI ?? '' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let output = '';

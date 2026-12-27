@@ -5,8 +5,9 @@
 // read the same file, a teammate reviews a new learning in the PR that adds it, and no CI cache can
 // evict it. The review engine reads the file as context; findings that still match arrive dismissed.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { readProject, writeProject } from '../engine/project.js';
 
 export const LEARNINGS_FILE = '.wrkr/learnings.json';
 const STOP = new Set(['a', 'an', 'the', 'of', 'to', 'in', 'on', 'for', 'and', 'or', 'is', 'are', 'be', 'been', 'may', 'can', 'could', 'might', 'will', 'would', 'not', 'no', 'when', 'with', 'this', 'that', 'it', 'its', 'as', 'at', 'by', 'from', 'if', 'but', 'into', 'than', 'then', 'there', 'here', 'via']);
@@ -74,21 +75,20 @@ export function learningFrom(f, reason, { by = null, at = new Date().toISOString
   };
 }
 
-/** The learnings in a repository (.wrkr/learnings.json: a list, or { version, learnings }). */
-export function readLearnings(root) {
+/** The learnings in a repository (.wrkr/learnings.json: a list, or { version, learnings }). read: settingsText, where they decide what counts. */
+export function readLearnings(root, read = readProject) {
   let data;
-  try { data = JSON.parse(readFileSync(join(root, LEARNINGS_FILE), 'utf8')); } catch { return []; }
+  try { data = JSON.parse(read(root, LEARNINGS_FILE)); } catch { return []; }
   const list = Array.isArray(data) ? data : Array.isArray(data?.learnings) ? data.learnings : [];
   return list.filter((l) => l && typeof l === 'object' && typeof l.reason === 'string' && l.reason && (l.pattern?.title || l.pattern?.rule || l.fingerprint))
     .map((l) => ({ ...l, check: norm(l.check), pattern: { path: '**', ...l.pattern } }));
 }
 
 function write(root, learnings) {
-  mkdirSync(join(root, '.wrkr'), { recursive: true });
   // .wrkr/ is local state (runs, raw reports) except the learnings, which are committed.
   const ignore = join(root, '.wrkr', '.gitignore');
-  if (!existsSync(ignore)) writeFileSync(ignore, '# local wrkr state; the learnings are shared with your team and CI\n*\n!.gitignore\n!learnings.json\n');
-  writeFileSync(join(root, LEARNINGS_FILE), `${JSON.stringify({ version: 1, learnings }, null, 2)}\n`);
+  if (!existsSync(ignore)) writeProject(root, ignore, '# local wrkr state; the learnings are shared with your team and CI\n*\n!.gitignore\n!learnings.json\n');
+  writeProject(root, LEARNINGS_FILE, `${JSON.stringify({ version: 1, learnings }, null, 2)}\n`);
 }
 
 /** Adds (or replaces) the learning for a finding; returns it. */

@@ -11,7 +11,7 @@
 // the repository (signed in).
 import { chromium } from 'playwright';
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { ownPlace, writeProject } from '../project.js';
 import { join } from 'node:path';
 import { structureOf, CONTEXT } from './render.js';
 import { launchOptions } from '../browser.js';
@@ -40,7 +40,7 @@ export async function exploreServer(appUrl, { routes, session = null, setMode = 
   const states = [];
   const pages = new Map(); // `${auth}|${variant}|${route}` -> { html, status, location, js:Set }
   const visited = new Set();
-  mkdirSync(outDir, { recursive: true });
+  ownPlace(process.cwd(), join(outDir, 'states.json'));
 
   const contexts = {};
   const contextFor = async (auth) => {
@@ -175,7 +175,7 @@ export async function exploreServer(appUrl, { routes, session = null, setMode = 
     states,
     classification,
   };
-  writeFileSync(join(outDir, 'states.json'), JSON.stringify(report, null, 2));
+  writeProject(process.cwd(), join(outDir, 'states.json'), JSON.stringify(report, null, 2));
   return report;
 }
 

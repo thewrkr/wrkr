@@ -83,7 +83,7 @@ wrkr-security --json --path <repo dir> [--base <ref>] [--pr <number|url>] [--dif
 ```jsonc
 {
   "schema": "wrkr.security/v1",
-  "tool": "wrkr-security", "version": "0.1.0",
+  "tool": "wrkr-security", "version": "1.0.1",
   "root": "/abs/path", "mode": "repo" | "diff:<base>",
   "findings": [Finding],          // ranked, highest risk first
   "unreachable": [Finding],       // dependency advisories not reachable from shipped code

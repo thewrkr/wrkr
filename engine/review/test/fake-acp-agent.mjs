@@ -84,17 +84,23 @@ async function handle(m) {
   }
   if (m.method === 'session/new') {
     if (SIGNED && !fs.existsSync(SIGNED)) return send({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message: 'Authentication required' } });
-    log({ cwd: m.params.cwd }); return send({ jsonrpc: '2.0', id: m.id, result: { sessionId: `s${++n}` } });
+    log({ cwd: m.params.cwd, startedIn: process.cwd(), options: m.params._meta?.claudeCode?.options });
+    // FAKE_MODES: like Claude Code's adapter, which may start in the mode the user's settings name
+    const modes = process.env.FAKE_MODES ? { modes: { currentModeId: 'auto', availableModes: [{ id: 'auto', name: 'Auto' }, { id: 'default', name: 'Manual' }] } } : {};
+    return send({ jsonrpc: '2.0', id: m.id, result: { sessionId: `s${++n}`, ...modes } });
   }
+  if (m.method === 'session/set_mode') { log({ mode: m.params.modeId }); return send({ jsonrpc: '2.0', id: m.id, result: {} }); }
   if (m.method === 'session/prompt') {
     const text = m.params.prompt.map((p) => p.text).join('');
     log({ prompt: text.slice(0, 200000) });
     if (mode === 'auth') return send({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message: 'Authentication required' } });
     if (mode === 'perm') {
       const edit = await ask('session/request_permission', { sessionId: m.params.sessionId, toolCall: { toolCallId: 't1', title: 'Edit a.py', kind: 'edit' }, options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }] });
-      const read = await ask('session/request_permission', { sessionId: m.params.sessionId, toolCall: { toolCallId: 't2', title: 'Read a.py', kind: 'read' }, options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }] });
+      for (const toolCall of JSON.parse(process.env.FAKE_ASK ?? '[]')) log({ asked: toolCall, answer: (await ask('session/request_permission', { sessionId: m.params.sessionId, toolCall: { toolCallId: 't0', ...toolCall }, options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }] })).result.outcome.optionId });
+      const read = await ask('session/request_permission', { sessionId: m.params.sessionId, toolCall: { toolCallId: 't2', title: 'Read a.py', kind: 'read', locations: [{ path: 'a.py' }] }, options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }] });
       const inside = await ask('fs/read_text_file', { sessionId: m.params.sessionId, path: 'a.py' });
       const outside = await ask('fs/read_text_file', { sessionId: m.params.sessionId, path: '../../../../etc/passwd' });
+      for (const path of (process.env.FAKE_READ ?? '').split('|').filter(Boolean)) log({ asked: path, got: (await ask('fs/read_text_file', { sessionId: m.params.sessionId, path })).result?.content ?? null });
       log({ edit: edit.result?.outcome, read: read.result?.outcome, inside: !!inside.result, outside: outside.error?.message || 'allowed' });
     }
     const body = mode === 'policy' ? 'Error: You are not authorized to use this feature, it requires an enterprise or organization policy to be enabled.'

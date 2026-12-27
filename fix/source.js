@@ -12,6 +12,7 @@
 //     picked; nothing that agrees is "unmapped".
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, extname, basename } from 'node:path';
+import { filesForAI, projectFile } from '../engine/project.js';
 
 const SKIP_DIRS = new Set(['node_modules', '.git', '.wrkr', 'dist', 'build', 'out', 'coverage', '.svelte-kit', '.angular', '.next', '.nuxt', '.output', '.cache', 'wrkr-report', 'wrkr-fix', '.vite', 'vendor']);
 // wrkr fix marks its output directory (wherever --out puts it, e.g. inside
@@ -26,17 +27,18 @@ const MINIFIED_LINE = 1000;
 const MAX_FILE_BYTES = 512 * 1024;
 
 export function listSources(root) {
-  const templates = [], styles = [];
+  const templates = [], styles = [], forAI = filesForAI(root); // the fix agent shows them to the AI
   const walk = (dir) => {
     let names;
     try { names = readdirSync(dir); } catch { return; }
     for (const n of names) {
       if (n.startsWith('.') && n !== '.storybook') continue;
       const p = join(dir, n);
+      if (!projectFile(root, p)) continue;
       let st;
       try { st = statSync(p); } catch { continue; }
       if (st.isDirectory()) { if (!SKIP_DIRS.has(n) && !isOutputDir(p)) walk(p); continue; }
-      if (st.size > MAX_FILE_BYTES) continue;
+      if (st.size > MAX_FILE_BYTES || !forAI.file(p)) continue;
       const ext = extname(n).toLowerCase();
       if (TEMPLATE_EXT.has(ext)) templates.push(p);
       else if (STYLE_EXT.has(ext)) styles.push(p);

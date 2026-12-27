@@ -2,11 +2,11 @@
 // (@thewrkr/security-<os>-<cpu>, an optional dependency), then a local build (dist/),
 // then wrkr-security on PATH. No Rust needed when the platform package is installed.
 
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { which } from "../../project.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -31,13 +31,9 @@ export function findBinary() {
   // this repository's layout: a local `cargo build --release` in crate/ (scripts/ensure-engine.mjs makes one)
   const built = path.join(here, "..", "crate", "target", "release", EXE);
   if (fs.existsSync(built)) return { bin: built, from: "crate/target" };
-  const which = spawnSync(process.platform === "win32" ? "where" : "which", ["wrkr-security"], { encoding: "utf8" });
-  if (which.status === 0) {
-    // skip npm's own shims for this package (they point back at this wrapper)
-    const hit = which.stdout.split(/\r?\n/).map((s) => s.trim()).find((p) => p && !/node_modules[\\/]\.bin|[\\/]npm[\\/]wrkr-security(\.cmd|\.ps1)?$|\.cmd$|\.ps1$/i.test(p) && !isWrapper(p));
-    if (hit) return { bin: hit, from: "PATH" };
-  }
-  return null;
+  // skip npm's own shims for this package (they point back at this wrapper)
+  const hit = which("wrkr-security", process.env, (p) => !/node_modules[\\/]\.bin|[\\/]npm[\\/]wrkr-security(\.cmd|\.ps1)?$|\.cmd$|\.ps1$/i.test(p) && !isWrapper(p));
+  return hit ? { bin: hit, from: "PATH" } : null;
 }
 
 function isWrapper(p) {

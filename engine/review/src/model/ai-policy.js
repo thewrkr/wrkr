@@ -67,9 +67,9 @@ export function applyAiPolicy(env = process.env) {
     requireAllowed('endpoint', null, env);
     drop(env, AGENT);
     if (env.WRKR_AI_URL) env.ANTHROPIC_BASE_URL = env.WRKR_AI_URL;
-    if (!allows('key', env)) drop(env, KEYS);
-    // The SDK needs some key; an endpoint without one gets a placeholder, never the user's own key when keys are not allowed.
-    if (!env.ANTHROPIC_API_KEY && !env.ANTHROPIC_AUTH_TOKEN) env.ANTHROPIC_API_KEY = 'none';
+    // The endpoint gets its own key (WRKR_AI_KEY), never the one for Anthropic or OpenAI. The SDK needs some key.
+    drop(env, KEYS);
+    env.ANTHROPIC_API_KEY = env.WRKR_AI_KEY || 'none';
   } else if (mode === 'cloud') { requireAllowed('credits', null, env); drop(env, [...AGENT, ...KEYS, ...ENDPOINT]); }
   else if (mode === 'none') drop(env, [...AGENT, ...KEYS, ...ENDPOINT]);
   else {

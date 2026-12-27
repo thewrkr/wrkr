@@ -4,6 +4,7 @@
 // tasks run on them, and one 0-100 score with its evidence.
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { readOwn } from '../project.js';
 import { siteChecks, makeHttp, toolQuality } from './site.js';
 import { agentFacts, WEBMCP_SHIM } from './facts.js';
 import { scoreState, findingsFor, STATE_CHECKS } from './operability.js';
@@ -62,7 +63,7 @@ export async function agentReadiness(opts) {
   const { urls = [], statesFile = null, statemapFile = null, reportDir = null, tasks = [], backend = 'script', allowLive = false, maxStates = Infinity, site = true, registry, log = () => {}, http = makeHttp() } = opts;
   const t0 = Date.now();
   const { app, states, source, partial = false } = await statesOf({ urls, statesFile, statemapFile });
-  const scanReport = reportDir && existsSync(join(reportDir, 'report.json')) ? JSON.parse(readFileSync(join(reportDir, 'report.json'), 'utf8')) : null;
+  const scanReport = reportDir && existsSync(join(reportDir, 'report.json')) ? JSON.parse(readOwn(process.cwd(), join(reportDir, 'report.json'))) : null;
   if (reportDir && !scanReport) log(`no report.json in ${reportDir}: WCAG findings are not cited`);
   const picked = states.slice(0, maxStates);
 

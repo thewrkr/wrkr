@@ -6,9 +6,10 @@
 // Without --routes, the routes are read from the app's own shipped bundles
 // (engine/static/extract-routes.mjs) and written to <out>/routes.json.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ownPlace, writeProject } from '../engine/project.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -18,7 +19,7 @@ export async function mapCommand(argv, usage) {
   try { new URL(url); } catch { usage(`not a URL: ${url}`); }
   const opt = (k) => (argv.includes(k) ? argv[argv.indexOf(k) + 1] : undefined);
   const out = opt('--out') ?? 'wrkr-map';
-  mkdirSync(out, { recursive: true });
+  for (const f of ['routes.json', 'states.json']) ownPlace(process.cwd(), join(out, f));
   let routes = opt('--routes');
   const pass = [...argv.slice(1)];
   if (!routes) {
@@ -27,7 +28,7 @@ export async function mapCommand(argv, usage) {
     const denominator = [...found.routes, ...found.parameterized].map((r) => (r === '' ? '/' : r));
     if (!denominator.length) usage(`no routes found in ${url}'s bundles; give them with --routes <file> (a JSON list of paths)`);
     routes = join(out, 'routes.json');
-    writeFileSync(routes, JSON.stringify({ url: found.url, source: found.source, denominator }, null, 2));
+    writeProject(process.cwd(), routes, JSON.stringify({ url: found.url, source: found.source, denominator }, null, 2));
     console.error(`${denominator.length} routes from the app's bundles (${found.source}), written to ${routes}`);
     pass.push('--routes', routes);
   }

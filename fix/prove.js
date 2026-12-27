@@ -13,7 +13,7 @@
 // When the whole set regresses, each patch unit is measured on its own to
 // find the culprit; the delivered set is then measured again as delivered.
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, readdirSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { execSync, spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { chromium } from 'playwright';
 import { launchOptions } from '../engine/browser.js';
+import { filesForAI, filesForPage, projectEnv, readProject, writeProject } from '../engine/project.js';
 import { scan, pageKey } from '../cli/scan.js';
 import { loadPage, asLoaded, explored } from '../cli/states.js';
 import { applyEdits } from './plan.js';
@@ -30,28 +31,34 @@ const COPY_SKIP = new Set(['node_modules', '.git', '.wrkr', 'wrkr-report', 'wrkr
 const TEST_OUTPUT = new Set(['playwright-report', 'test-results', 'blob-report', '.nyc_output']);
 const SERVER = fileURLToPath(new URL('../builder/static-server.mjs', import.meta.url));
 
-export function copyRepo(repo, dir) {
+// Without a build the pages are the repository's own files, and a page can ask for any of them: the copy gets only what git
+// has. A build may need more (its .env). -> what was left out for that
+export function copyRepo(repo, dir, build) {
+  const door = filesForAI(repo), left = [];
+  const gives = (src) => { const rel = relative(repo, src), ok = build || door.file(rel); if (!ok) left.push(rel.replace(/\\/g, '/')); return ok; };
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   for (const n of readdirSync(repo)) {
     if (COPY_SKIP.has(n) || isOutputDir(join(repo, n))) continue;
-    cpSync(join(repo, n), join(dir, n), { recursive: true, filter: (src) => !/[\\/](node_modules|\.git)([\\/]|$)/.test(src.slice(repo.length)) && !isOutputDir(src) });
+    cpSync(join(repo, n), join(dir, n), { recursive: true, verbatimSymlinks: !build, filter: (src) => !/[\\/](node_modules|\.git)([\\/]|$)/.test(src.slice(repo.length)) && !isOutputDir(src) && gives(src) });
   }
   // Installed dependencies are linked, not copied (a junction on Windows needs no privileges).
   if (existsSync(join(repo, 'node_modules'))) symlinkSync(resolve(repo, 'node_modules'), join(dir, 'node_modules'), 'junction');
+  return left;
 }
 
 // A hash of the files copyRepo copies (paths and contents; line endings as they are):
 // the same for a repository and an unmodified copy of it, whatever was built
 // or tested in the copy (a test run's reports: playwright-report, test-results).
-export function sourceHash(dir) {
+export function sourceHash(dir, build = true) {
+  const gives = build ? () => true : filesForAI(dir).file;
   const h = createHash('sha256');
   const walk = (rel) => {
     for (const d of readdirSync(join(dir, rel), { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const r = rel ? `${rel}/${d.name}` : d.name;
       if ((!rel && (COPY_SKIP.has(d.name) || TEST_OUTPUT.has(d.name))) || d.name === 'node_modules' || d.name === '.git' || isOutputDir(join(dir, r))) continue;
       if (d.isDirectory()) walk(r);
-      else if (d.isFile()) h.update(`${r}\0`).update(readFileSync(join(dir, r))).update('\0');
+      else if (d.isFile() && gives(r)) h.update(`${r}\0`).update(readFileSync(join(dir, r))).update('\0');
     }
   };
   walk('');
@@ -61,7 +68,7 @@ export function sourceHash(dir) {
 export function buildCommand(repo) {
   const pkgFile = join(repo, 'package.json');
   if (!existsSync(pkgFile)) return null;
-  const pkg = JSON.parse(readFileSync(pkgFile, 'utf8'));
+  const pkg = JSON.parse(readProject(repo, pkgFile));
   return pkg.scripts?.build ? 'npm run build' : null;
 }
 
@@ -87,25 +94,33 @@ const TYPES = {
   '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.map': 'application/json', '.txt': 'text/plain',
 };
 
-export async function serve(root) {
+// What it gives: engine/project.js filesForPage (ours: a copy wrkr made). `kept` says what a page asked for and did not get.
+export async function serve(root, ours = false) {
   const { readFile, stat } = await import('node:fs/promises');
   const { extname, normalize } = await import('node:path');
+  const gives = filesForPage(root, ours), kept = new Set();
+  const give = (path) => { const p = gives(path); if (!p && path !== '.' && existsSync(join(root, path))) kept.add(path.replace(/\\/g, '/')); return p; };
   const server = createHttpServer(async (req, res) => {
-    const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
-    let file = join(root, path);
-    try { if ((await stat(file)).isDirectory()) file = join(file, 'index.html'); } catch { file = extname(path) ? null : join(root, 'index.html'); }
-    try { const body = await readFile(file); res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' }).end(body); } catch { res.writeHead(404).end(); }
+    try {
+      const path = join('.', normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, ''));
+      let file = give(path);
+      if (file && (await stat(file)).isDirectory()) file = give(join(path, 'index.html'));
+      else if (!file && !extname(path)) file = give('index.html'); // the page is not told whether it is there
+      const body = await readFile(file);
+      res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' }).end(body);
+    } catch { res.writeHead(404).end(); }
   });
   await new Promise((ok, no) => server.listen(0, '127.0.0.1', ok).on('error', no));
   const { port } = server.address();
-  return { url: `http://127.0.0.1:${port}/`, close: () => { server.close(); server.closeAllConnections(); } };
+  const said = () => (kept.size ? `The page asked for ${kept.size} file${kept.size > 1 ? 's' : ''} it did not get: ${[...kept][0]}${kept.size > 1 ? ' and others' : ''}. Git does not have ${kept.size > 1 ? 'them' : 'it'} here, or the way there leads out of the folder. To check the site with everything, start it yourself and give wrkr accessibility its address.` : '');
+  return { url: `http://127.0.0.1:${port}/`, kept: said, close: () => { server.close(); server.closeAllConnections(); } };
 }
 
 // Build one working copy (when there is a build); throws "build failed …".
 export function buildCopy(dir, { build, serveSubdir, log = () => {} }) {
   if (!build) return;
   log(`  build: ${build}`);
-  try { execSync(build, { cwd: dir, stdio: 'pipe', timeout: 15 * 60_000, env: { ...process.env, CI: '1', BROWSER: 'none' } }); } catch (e) {
+  try { execSync(build, { cwd: dir, stdio: 'pipe', timeout: 15 * 60_000, env: projectEnv({ CI: '1', BROWSER: 'none' }) }); } catch (e) {
     const out = `${e.stderr ?? ''}${e.stdout ?? ''}`.trim();
     throw new Error(`build failed in ${dir}: ${e.signal ? `killed by ${e.signal}` : `exit ${e.status}`}${out ? `: ${out.slice(-1500)}` : ' (no output)'}`);
   }
@@ -127,7 +142,7 @@ export function buildCopy(dir, { build, serveSubdir, log = () => {} }) {
 // keys given, the proof's scope (report.asked; evaluate judges only those).
 export async function measure(dir, { build, serveSubdir, paths, pages, outDir, storeDir, viewport, log, states = null, exact = false }) {
   buildCopy(dir, { build, serveSubdir, log });
-  const server = await serve(serveDir(dir, serveSubdir));
+  const server = await serve(serveDir(dir, serveSubdir), true);
   try {
     const at = (p) => new URL(p.split(' @')[0].replace(/^\//, ''), server.url).href;
     let urls = [...new Set(paths.map(at))];
@@ -165,13 +180,14 @@ export async function measure(dir, { build, serveSubdir, paths, pages, outDir, s
       for (const f of report.findings) f.occurrences = f.occurrences.flatMap((o) => Array(n(o.page)).fill(o));
       report.statesCheckedOnce = [...copies].filter(([, c]) => c > 1).length;
       // (On disk as counted: a later run reuses this measurement from there.)
-      writeFileSync(join(outDir, 'report.json'), JSON.stringify(report, null, 1));
+      writeProject(process.cwd(), join(outDir, 'report.json'), JSON.stringify(report, null, 1));
     }
     report.servedAt = server.url;
     if (exact) report.asked = paths;
     return report;
   } finally {
     server.close();
+    if (server.kept()) log(server.kept());
   }
 }
 

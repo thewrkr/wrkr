@@ -43,6 +43,9 @@ test("triage: ai.agents lists the agents; --agent outside it is refused; WRKR_AI
   assert.equal(named.WRKR_AGENT, undefined);
   assert.equal(named.WRKR_AI_URL, undefined);
   assert.equal(named.ANTHROPIC_API_KEY, "sk");
+  const own = { WRKR_AI: "endpoint", WRKR_AI_URL: "https://x.test", ANTHROPIC_API_KEY: "sk", OPENAI_API_KEY: "sk-other" };
+  applyAiPolicy(own);
+  assert.deepEqual([own.ANTHROPIC_API_KEY, own.OPENAI_API_KEY], ["none", undefined], "an address of one's own never gets a provider's key");
 });
 
 function repoWithDiff() {

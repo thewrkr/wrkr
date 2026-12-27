@@ -2,24 +2,20 @@
 // Copilot CLI, ...) over the Agent Client Protocol: JSON-RPC 2.0, one message
 // per line on the agent's stdin/stdout. No API key: the agent's own sign-in and
 // plan pay for the model. We ask for text only and refuse every tool permission
-// except reading files inside the repo, so a review can never change the code.
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+// except reading in the project, so a review can never change the code.
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { agentEnv, agentHome, filesForAI, trusted, which } from '../../../project.js';
 
 export function safe(f) { try { return f(); } catch { return null; } }
 
 export function splitCmd(s) { return (s.match(/"[^"]*"|\S+/g) || []).map((x) => x.replace(/^"|"$/g, '')); }
 
-export function onPath(bin) {
-  const r = spawnSync(process.platform === 'win32' ? 'where' : 'which', [bin], { encoding: 'utf8' });
-  return r.status === 0 ? r.stdout.split(/\r?\n/)[0].trim() || null : null;
-}
-
 /** Claude Code on PATH, or the copy the Claude desktop app ships. */
 export function findClaude() {
   if (process.env.CLAUDE_CODE_EXECUTABLE && fs.existsSync(process.env.CLAUDE_CODE_EXECUTABLE)) return process.env.CLAUDE_CODE_EXECUTABLE;
-  const p = onPath('claude');
+  const p = which('claude');
   if (p) return p;
   if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) return null;
   const base = path.join(process.env.LOCALAPPDATA, 'Claude-Data');
@@ -42,6 +38,16 @@ function cmpVer(a, b) {
 }
 
 /**
+ * What to tell the user before this agent runs on a project, or null when it may: an agent that also loads the
+ * settings the project brings (programs it starts, what it may do unasked), and we cannot turn that off, needs
+ * their yes for this project. choice.projectSettings 'off': we can (newSession). WRKR_AGENT_CMD: the user's own command.
+ */
+export function needsYes(choice, cwd) {
+  if (choice.projectSettings === 'off' || choice.id === 'custom' || trusted(cwd)) return null;
+  return `${choice.label} loads the settings a project brings, which can start programs, and wrkr cannot turn that off. If the user knows this project, they can say yes to it once: wrkr trust. Or use another AI: --ai agent:claude, --ai key, --ai none.`;
+}
+
+/**
  * A live connection to one agent process. Sessions are cheap; the process is
  * started once and reused for every call in a review.
  */
@@ -56,12 +62,11 @@ export class AcpAgent {
   async start() {
     if (this.ready) return this.ready;
     this.ready = (async () => {
+      const why = this.cwd !== path.resolve(agentHome()) && needsYes(this.choice, this.cwd);
+      if (why) throw new Error(why);
       const [bin, ...args] = this.choice.cmd;
-      const env = { ...process.env, ...this.choice.env };
-      // Started from inside a Claude Code session (an MCP tool, a hook): the agent is its own
-      // session, not a nested one, and signs in with its own login.
-      delete env.CLAUDECODE; delete env.CLAUDE_CODE_ENTRYPOINT;
-      const opts = { cwd: this.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true };
+      // Started from our own folder: the project is only the session's folder.
+      const opts = { cwd: agentHome(), env: agentEnv(this.choice.env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true };
       // Windows: npx/gemini/copilot are .cmd shims that need cmd.exe; quote every part so paths with spaces survive.
       if (process.platform === 'win32' && !/\.exe$/i.test(bin)) {
         const q = (s) => (/[\s"&|<>^]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
@@ -133,20 +138,21 @@ export class AcpAgent {
     const reply = (result) => this.send({ jsonrpc: '2.0', id: m.id, result });
     const fail = (message) => this.send({ jsonrpc: '2.0', id: m.id, error: { code: -32000, message } });
     if (m.method === 'session/request_permission') {
-      // Never let the agent edit, run commands or browse: a review only reads.
+      // A review only reads: yes to a request that says it is one (the kinds are the protocol's) and names where, all of
+      // it in the project. No to everything else.
       const opts = m.params?.options || [];
       const tc = m.params?.toolCall || {};
       // thewrkr's own graph tools (the read-only MCP server we started) are always fine.
-      const ours = /^mcp__wrkr-graph__\w+$/.test(String(tc._meta?.claudeCode?.toolName || '')) || /^mcp__wrkr-graph__\w+/.test(String(tc.title || ''));
-      const read = ours || /read|view|grep|glob|search|list/i.test(JSON.stringify(tc.kind || tc.title || ''));
+      const ours = /^mcp__wrkr-graph__\w+$/.test(String(tc._meta?.claudeCode?.toolName || '')) || /^mcp__wrkr-graph__\w+$/.test(String(tc.title || ''));
+      const where = (tc.locations || []).map((l) => l.path), forAI = filesForAI(this.cwd);
+      const read = ours || ((tc.kind === 'read' || tc.kind === 'search') && where.length > 0 && where.every((p) => forAI.file(p)));
+      for (const p of read ? [] : where) if (forAI.isNew(p)) console.error(`wrkr: ${forAI.isNew(p)}`);
       const pick = read ? opts.find((o) => o.kind === 'allow_once') : opts.find((o) => o.kind === 'reject_once') || opts.find((o) => o.kind === 'reject_always');
       return reply(pick ? { outcome: { outcome: 'selected', optionId: pick.optionId } } : { outcome: { outcome: 'cancelled' } });
     }
     if (m.method === 'fs/read_text_file') {
-      const p = path.resolve(this.cwd, m.params?.path || '');
-      if (!p.startsWith(this.cwd)) return fail('only files inside the repository can be read');
       try {
-        let text = fs.readFileSync(p, 'utf8');
+        let text = filesForAI(this.cwd).read(m.params?.path || '');
         const { line, limit } = m.params || {};
         if (line || limit) { const ls = text.split('\n'); const s = Math.max(0, (line || 1) - 1); text = ls.slice(s, limit ? s + limit : undefined).join('\n'); }
         return reply({ content: text });
@@ -169,7 +175,7 @@ export class AcpAgent {
    */
   async newSession({ mcpServers = [], model = process.env.WRKR_AGENT_MODEL } = {}) {
     await this.start();
-    const ns = await this.request('session/new', { cwd: this.cwd, mcpServers });
+    const ns = await this.openSession(mcpServers);
     const { sessionId } = ns;
     const pickOpt = (ns?.configOptions || []).find((o) => o.category === 'model' || o.id === 'model');
     if (model && pickOpt && pickOpt.currentValue !== model && (pickOpt.options || []).some((o) => o.value === model)) {
@@ -209,8 +215,18 @@ export class AcpAgent {
   /** Agent-managed sign-in: the agent opens its own browser login and answers when done. */
   async authenticate(methodId) { await this.start(); return this.request('authenticate', { methodId }); }
 
-  /** Can it open a session at all? (Many agents refuse here when not signed in.) */
-  async openSession() { await this.start(); const r = await this.request('session/new', { cwd: this.cwd, mcpServers: [] }); return r?.sessionId; }
+  /**
+   * A session in the project, without what the project sets for the agent (hooks, what it may do unasked, MCP servers):
+   * Claude Code's adapter takes the user's settings only, no servers but ours and only the tools that read (what the user
+   * once allowed elsewhere, a command say, is not there to be used), and is put in the mode that asks us before
+   * everything but reading. (Many agents refuse here when not signed in.)
+   */
+  async openSession(mcpServers = []) {
+    await this.start();
+    const ns = await this.request('session/new', { cwd: this.cwd, mcpServers, _meta: { claudeCode: { options: { settingSources: ['user'], strictMcpConfig: true, tools: ['Read', 'Grep', 'Glob'] } } } });
+    if (ns?.modes?.currentModeId !== 'default' && ns?.modes?.availableModes?.some((m) => m.id === 'default')) await this.request('session/set_mode', { sessionId: ns.sessionId, modeId: 'default' });
+    return ns;
+  }
 
   close() {
     try { this.proc?.stdin.end(); } catch { /* gone */ }

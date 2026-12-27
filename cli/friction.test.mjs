@@ -32,6 +32,8 @@ test('base branch: master when there is no main; origin/HEAD wins; the wrkr\'s o
   writeFileSync(join(d, 'a.js'), 'export const a = 1;\n');
   mkdirSync(join(d, '.wrkr', 'latest'), { recursive: true });
   writeFileSync(join(d, '.wrkr', 'latest', 'review.json'), '{}');
+  assert.deepEqual(changedFiles(d, 'master'), [], 'not before git add');
+  git(d, 'add', '-A', '-f');
   assert.deepEqual(changedFiles(d, 'master'), ['a.js']);
   const t = repo('trunk');
   assert.equal(baseRef(t), 'trunk');
@@ -41,7 +43,7 @@ test('base branch: master when there is no main; origin/HEAD wins; the wrkr\'s o
 test('no AI: secrets and eval in what changed are found without any AI; a clean change finds nothing', () => {
   const d = repo();
   git(d, 'checkout', '-q', '-b', 'feat');
-  writeFileSync(join(d, 'ok.js'), 'export const add = (a, b) => a + b;\n');
+  writeFileSync(join(d, 'ok.js'), 'export const add = (a, b) => a + b;\n'); git(d, 'add', '.');
   assert.deepEqual(quickFindings(d, 'master'), []);
   writeFileSync(join(d, 'bad.js'), 'const k = "sk_' + 'live_abcdefghijklmnop1234567890";\nconst v = eval(req.body);\n');
   git(d, 'add', '.'); git(d, 'commit', '-qm', 'x');

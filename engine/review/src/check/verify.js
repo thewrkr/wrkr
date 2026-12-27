@@ -19,6 +19,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { gzipSync } from 'node:zlib';
 import os from 'node:os';
+import { projectFile, readProject } from '../../../project.js';
 
 const NOT_A_VERDICT = /ModuleNotFoundError|ImportError|SyntaxError|Cannot find module|ERR_MODULE_NOT_FOUND|command not found|No such file|fixture '.*' not found|collected 0 items|no tests ran|No tests found|undefined: |cannot find package|LoadError|NameError: uninitialized constant|is not exported|has no exported member|does not provide an export/i;
 const ASSERTION = /AssertionError|assert |Expected|expected|toBe|toEqual|FAIL|--- FAIL|Failure|AssertionFailedError/;
@@ -29,7 +30,7 @@ export function detectCommand(root, files = null) {
   const has = (f) => (files ? files.has(f) : fs.existsSync(path.join(root, f)));
   if (has('pytest.ini') || has('pyproject.toml') || has('setup.cfg') || has('setup.py') || has('requirements.txt')) return 'python -m pytest -x -q -p no:cacheprovider {file}';
   if (has('package.json')) {
-    const p = files ? JSON.parse(files.get('package.json') || '{}') : JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    const p = files ? JSON.parse(files.get('package.json') || '{}') : JSON.parse(readProject(root, 'package.json'));
     const deps = { ...p.dependencies, ...p.devDependencies };
     if (deps.vitest) return 'npx vitest run {file}';
     if (deps.jest) return 'npx jest {file}';
@@ -97,12 +98,12 @@ function dockerExec(docker, args, { input = null, timeoutMs = 600_000, name = nu
 export function treeFiles(root, rev, { maxFileBytes = 20 << 20 } = {}) {
   const files = new Map();
   if (rev === 'WORKTREE') {
-    const list = spawnSync('git', ['-C', root, 'ls-files', '-co', '--exclude-standard', '-z'], { encoding: 'utf8', maxBuffer: 256 << 20 }).stdout.split('\0').filter(Boolean);
+    const list = spawnSync('git', ['-C', root, 'ls-files', '-z'], { encoding: 'utf8', maxBuffer: 256 << 20 }).stdout.split('\0').filter(Boolean);
     for (const p of list) {
       const abs = path.join(root, p);
       let st; try { st = fs.lstatSync(abs); } catch { continue; }
       if (st.isSymbolicLink()) files.set(p, { mode: '120000', link: fs.readlinkSync(abs) });
-      else if (st.isFile() && st.size <= maxFileBytes) files.set(p, { mode: st.mode & 0o111 ? '100755' : '100644', data: fs.readFileSync(abs) });
+      else if (st.isFile() && st.size <= maxFileBytes && projectFile(root, p)) files.set(p, { mode: st.mode & 0o111 ? '100755' : '100644', data: fs.readFileSync(abs) });
     }
     return files;
   }

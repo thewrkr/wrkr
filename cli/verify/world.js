@@ -18,12 +18,12 @@
 //   6. the judge  your AI says which differences are broken and which the change meant
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { ownOutput } from './git.js';
 import { ask, spentBy } from './ai.js';
+import { filesForAI, ownOutput, projectFile, writeProject } from '../../engine/project.js';
 
 const PACKAGES = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'packages');
 const MODEL = 'claude-sonnet-5-5';
@@ -45,8 +45,8 @@ export function findDocker({ env = process.env, run = spawnSync } = {}) {
 /** The file the service's image runs: Dockerfile CMD/ENTRYPOINT (`node <file>`, `python <file>`, `uvicorn module:app`), the package its `go build` builds, or WRKR_VERIFY_ENTRY. */
 export function serviceEntry(root, env = process.env) {
   if (env.WRKR_VERIFY_ENTRY) return env.WRKR_VERIFY_ENTRY;
-  const file = join(root, 'Dockerfile');
-  if (!existsSync(file)) return null;
+  const file = projectFile(root, 'Dockerfile');
+  if (!file) return null;
   const text = readFileSync(file, 'utf8');
   const lines = text.split('\n').filter((l) => /^\s*(CMD|ENTRYPOINT)\b/i.test(l));
   const clean = (p) => p.replace(/^\.\//, '');
@@ -113,12 +113,12 @@ export function treeAt(root, rev) {
 /** The working tree's change on top of head (what verify compares when you haven't committed). */
 function workingTree(root, rev) {
   const files = new Map(treeAt(root, rev).map((f) => [f.path, f]));
-  const status = git(root, ['status', '--porcelain', '-z', '--untracked-files=all']).stdout.split('\0').filter(Boolean);
+  const status = git(root, ['status', '--porcelain', '-z', '--untracked-files=no']).stdout.split('\0').filter(Boolean);
   for (const row of status) {
     const path = row.slice(3);
     if (ownOutput(path)) continue;
-    const abs = join(root, path);
-    if (existsSync(abs)) files.set(path, { path, mode: '100644', data: readFileSync(abs).toString('base64') });
+    const abs = projectFile(root, path);
+    if (abs) files.set(path, { path, mode: '100644', data: readFileSync(abs).toString('base64') });
     else files.delete(path);
   }
   return [...files.values()];
@@ -207,7 +207,8 @@ export const WORLD_JUDGE_SCHEMA = {
 };
 
 function sourceOf(root, paths) {
-  return paths.filter((p) => existsSync(join(root, p))).map((p) => `--- ${p}\n${short(readFileSync(join(root, p), 'utf8'), 6000)}`).join('\n');
+  const forAI = filesForAI(root);
+  return paths.filter((p) => forAI.file(p)).map((p) => `--- ${p}\n${short(forAI.read(p), 6000)}`).join('\n');
 }
 
 export async function author(provider, { root, change, goal, entry, discovered }) {
@@ -267,9 +268,9 @@ export async function verifyInWorld({ root, change, goal = null, provider, avail
   if (!authored.requests.length) throw new Error('the AI proposed no requests to run');
   // The plan is the world: keep it, so the same world can be run again (WRKR_VERIFY_WORLD_PLAN=<file>) or looked at.
   const planFile = join(root, '.wrkr', 'verify', 'world-plan.json');
-  if (!given) { mkdirSync(dirname(planFile), { recursive: true }); writeFileSync(planFile, `${JSON.stringify(authored, null, 1)}\n`); }
+  if (!given) writeProject(root, planFile, `${JSON.stringify(authored, null, 1)}\n`);
   log(`  world: ${authored.requests.length} request${authored.requests.length === 1 ? '' : 's'}; stand-ins for ${authored.outside.map((o) => o.authority).join(', ') || 'nothing'}; seeded ${authored.data.map((d) => d.engine).join(', ') || 'nothing'}`);
-  const dirty = git(root, ['status', '--porcelain', '--untracked-files=all']).stdout.split('\n').some((l) => l && !ownOutput(l.slice(3)));
+  const dirty = git(root, ['status', '--porcelain', '--untracked-files=no']).stdout.split('\n').some((l) => l && !ownOutput(l.slice(3)));
   const trees = { base: treeAt(root, change.mergeBase), head: dirty ? workingTree(root, change.head) : treeAt(root, change.head) };
   const tag = await runner(docker, { log });
   const r = await run(docker, ['run', '--rm', '-i', ...['WRKR_WORLD_TRACE', 'WRKR_WORLD_SERIAL', 'WRKR_WORLD_CACHE'].filter((k) => process.env[k]).flatMap((k) => ['-e', `${k}=${process.env[k]}`]), '-v', '/var/run/docker.sock:/var/run/docker.sock', '-v', '/tmp/wrkr-worlds:/tmp/wrkr-worlds', tag],
@@ -300,9 +301,8 @@ export async function verifyInWorld({ root, change, goal = null, provider, avail
     const v = verdicts[d.index];
     if (v?.verdict === 'intended') continue;
     const broken = v?.verdict === 'broken' || (d.head.status ?? 0) >= 500 || (d.base.status < 400 && d.head.status >= 400);
-    mkdirSync(dir, { recursive: true });
     const file = join(dir, `${d.id}.json`);
-    writeFileSync(file, `${JSON.stringify({ kind: 'world-request', entry, request: d.request, world: authored, expected: d.base, got: d.head }, null, 1)}\n`);
+    writeProject(root, file, `${JSON.stringify({ kind: 'world-request', entry, request: d.request, world: authored, expected: d.base, got: d.head }, null, 1)}\n`);
     findings.push({
       id: d.id, rule: broken ? 'verify/world-regression' : 'verify/world-changed', severity: broken ? 'high' : 'medium',
       title: `${d.request.method} ${d.request.path} answers differently after the change`,

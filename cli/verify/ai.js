@@ -22,7 +22,7 @@ export const spentBy = (provider) => provider?.spentUsd ?? 0;
 
 /** An OpenAI-compatible chat endpoint (WRKR_AI_URL), JSON answers. */
 export class EndpointProvider {
-  constructor(url, { key = process.env.WRKR_AI_KEY ?? process.env.OPENAI_API_KEY ?? null, model = process.env.WRKR_AI_MODEL ?? 'default' } = {}) { this.url = url.replace(/\/+$/, ''); this.key = key; this.model = model; this.name = 'endpoint'; this.calls = 0; }
+  constructor(url, { key = process.env.WRKR_AI_KEY ?? null, model = process.env.WRKR_AI_MODEL ?? 'default' } = {}) { this.url = url.replace(/\/+$/, ''); this.key = key; this.model = model; this.name = 'endpoint'; this.calls = 0; }
   async call(req) {
     const base = /\/chat\/completions$/.test(this.url) ? this.url : `${this.url}${/\/v\d+$/.test(this.url) ? '' : '/v1'}/chat/completions`;
     const r = await fetch(base, {

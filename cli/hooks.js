@@ -6,9 +6,10 @@
 // back). Skip once: git commit/push --no-verify. A line that must stay: add `wrkr:allow-secret`.
 // Gitleaks, when installed, adds its rules to ours.
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync, renameSync, unlinkSync, mkdirSync, chmodSync } from 'node:fs';
-import { join, resolve, isAbsolute } from 'node:path';
+import { existsSync, readFileSync, writeFileSync, renameSync, unlinkSync, mkdirSync, chmodSync, lstatSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ownPlace, startArgs, which } from '../engine/project.js';
 
 export const MARK = '# wrkr hook v1';
 export const HOOKS = ['pre-commit', 'pre-push'];
@@ -63,10 +64,10 @@ export function secretsInDiff(diff, { commit = null } = {}) {
 
 /** Gitleaks on the same content, when installed: extra findings in our shape, or [] (never required). */
 function gitleaks(cwd, mode, range) {
-  const which = spawnSync(process.platform === 'win32' ? 'where' : 'which', ['gitleaks'], { encoding: 'utf8', windowsHide: true });
-  if (which.status !== 0) return [];
+  const bin = which('gitleaks');
+  if (!bin) return [];
   const args = mode === 'staged' ? ['git', '--staged', '--no-banner', '--report-format', 'json', '--report-path', '-', '--exit-code', '0'] : ['git', '--log-opts', range, '--no-banner', '--report-format', 'json', '--report-path', '-', '--exit-code', '0'];
-  const r = spawnSync('gitleaks', args, { cwd, encoding: 'utf8', windowsHide: true, timeout: 60_000 });
+  const r = spawnSync(...startArgs(bin, args, { cwd, encoding: 'utf8', timeout: 60_000 }));
   try { return (JSON.parse(r.stdout || '[]') ?? []).map((x) => ({ rule: `gitleaks:${x.RuleID}`, file: x.File, line: x.StartLine, match: mask(String(x.Secret ?? x.Match ?? '')), ...(x.Commit ? { commit: x.Commit.slice(0, 12) } : {}) })); } catch { return []; }
 }
 
@@ -114,7 +115,7 @@ export function hooksDir(cwd) {
   const top = git(cwd, ['rev-parse', '--show-toplevel']);
   if (!top.ok) throw new Error('not a git repository');
   const custom = git(cwd, ['config', '--get', 'core.hooksPath']).out.trim();
-  if (custom) return isAbsolute(custom) ? custom : resolve(top.out.trim(), custom);
+  if (custom) return ownPlace(top.out.trim(), custom); // it may lie in the project (.husky)
   return git(cwd, ['rev-parse', '--path-format=absolute', '--git-path', 'hooks']).out.trim();
 }
 
@@ -123,12 +124,13 @@ const WRKR_JS = fileURLToPath(new URL('./wrkr.js', import.meta.url)).replace(/\\
 /** The hook script: the wrkr that installed it, else a wrkr on PATH. pre-push's stdin (the refs) goes to both hooks. */
 export function script(name, { wrkr = WRKR_JS } = {}) {
   const push = name === 'pre-push';
+  const at = `'${wrkr.replaceAll("'", "'\\''")}'`;
   return `#!/bin/sh
 ${MARK} (${name}): wrkr hook uninstall removes it
 d="$(dirname "$0")"
 ${push ? 'refs="$(cat)"\n' : ''}if [ -x "$d/${name}.pre-wrkr" ]; then ${push ? 'printf \'%s\\n\' "$refs" | ' : ''}"$d/${name}.pre-wrkr" "$@" || exit $?; fi
 [ "$WRKR_HOOK" = "off" ] && exit 0
-if [ -f "${wrkr}" ]; then ${push ? 'printf \'%s\\n\' "$refs" | ' : ''}node "${wrkr}" hook run ${name} "$@"; exit $?; fi
+if [ -f ${at} ]; then ${push ? 'printf \'%s\\n\' "$refs" | ' : ''}node ${at} hook run ${name} "$@"; exit $?; fi
 if command -v wrkr >/dev/null 2>&1; then ${push ? 'printf \'%s\\n\' "$refs" | ' : ''}wrkr hook run ${name} "$@"; exit $?; fi
 echo "wrkr: not found; ${name} check skipped (npm i -g thewrkr, or wrkr hook uninstall)" >&2
 exit 0
@@ -143,7 +145,8 @@ export function install(cwd, { hooks = HOOKS, wrkr } = {}) {
   for (const h of hooks) {
     const p = join(dir, h);
     let kept = false;
-    if (existsSync(p) && !ours(p)) { renameSync(p, `${p}.pre-wrkr`); kept = true; }
+    const there = lstatSync(p, { throwIfNoEntry: false }); // a link itself is set aside, not followed
+    if (there && (there.isSymbolicLink() || !ours(p))) { renameSync(p, `${p}.pre-wrkr`); kept = true; }
     writeFileSync(p, script(h, { wrkr }));
     try { chmodSync(p, 0o755); } catch { /* Windows: git runs it through sh */ }
     done.push({ hook: h, path: p, kept });

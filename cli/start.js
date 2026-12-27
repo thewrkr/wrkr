@@ -4,16 +4,17 @@
 // workflow. Nothing here runs a check or sends anything anywhere.
 import { parseRemote } from './githost/index.js';
 import { ciFileFor } from './ci-templates.js';
-import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
-import { join, dirname, delimiter, basename } from 'node:path';
+import { existsSync } from 'node:fs';
+import { join, dirname, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { loadConfig } from '#config';
 import { ensureWrkrIgnore } from './trust.js';
+import { ownPlace, readProject, which, writeProject } from '../engine/project.js';
 
 // .wrkr.yml through @thewrkr/config (a real YAML parser: indentation counts, so a section's
 // fail_on never leaks into another's). readConfig keeps the old flat shape for the callers that
 // use it; wrkrConfig(root) is the whole version 1 config with defaults.
-export const CONFIG_KEYS = ['url', 'app', 'pages', 'fail_on', 'mode', 'review_bin', 'security_bin'];
+export const CONFIG_KEYS = ['url', 'app', 'pages', 'fail_on', 'mode'];
 
 export function wrkrConfig(root) { return loadConfig(root); }
 
@@ -26,24 +27,8 @@ export function readConfig(root) {
     pages: c.accessibility?.pages != null ? String(c.accessibility.pages) : undefined,
     fail_on: { never: 'none', fail: 'fail', review: 'review', critical: 'fail', serious: 'fail', moderate: 'review', minor: 'review' }[c.accessibility?.fail_on],
     mode: c.where,
-    review_bin: c.review?.bin,
-    security_bin: c.security?.bin,
   };
   return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined && v !== ''));
-}
-
-// A program on PATH (with PATHEXT on Windows), or null.
-export function which(name, env = process.env) {
-  const exts = process.platform === 'win32' ? (env.PATHEXT ?? '.EXE;.CMD;.BAT').split(';').filter(Boolean).concat('') : [''];
-  for (const dir of (env.PATH ?? env.Path ?? '').split(delimiter)) {
-    if (!dir) continue;
-    for (const ext of exts) {
-      const p = join(dir, name + ext.toLowerCase());
-      const q = join(dir, name + ext);
-      for (const c of [q, p]) { try { if (statSync(c).isFile()) return c; } catch { /* not here */ } }
-    }
-  }
-  return null;
 }
 
 export function gitRoot(dir) {
@@ -67,7 +52,7 @@ export function detect(root, { env = process.env, findBin = which } = {}) {
     if (r.status === 0) remote = r.stdout.trim() || null;
   }
   let pkg = null;
-  try { pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')); } catch { /* not a node project */ }
+  try { pkg = JSON.parse(readProject(root, 'package.json')); } catch { /* not a node project */ }
   const deps = { ...pkg?.dependencies, ...pkg?.devDependencies };
   const fw = FRAMEWORKS.find(([d]) => deps[d]);
   const built = ['dist', 'build', 'out', '_site', 'public', 'www', '.'].find((d) => existsSync(join(root, d, 'index.html'))) ?? null;
@@ -81,8 +66,8 @@ export function detect(root, { env = process.env, findBin = which } = {}) {
     workflow: existsSync(join(git ?? root, '.github', 'workflows', 'wrkr.yml')),
     cloud: !!env.WRKR_API_KEY,
     aiKey: !!(env.ANTHROPIC_API_KEY || env.OPENAI_API_KEY),
-    review: !!(env.WRKR_REVIEW_BIN || config.review_bin || findBin('wrkr-review')),
-    security: !!(env.WRKR_SECURITY_BIN || config.security_bin || findBin('wrkr-security')),
+    review: !!(env.WRKR_REVIEW_BIN || findBin('wrkr-review')),
+    security: !!(env.WRKR_SECURITY_BIN || findBin('wrkr-security')),
   };
 }
 
@@ -116,9 +101,12 @@ export function nextSteps(f) {
   return L.join('\n');
 }
 
+// An address the project names goes into files that CI runs: in a workflow, ${{ ... }} is replaced also inside quotes, by a secret too.
+const asValue = (url) => url.replace(/[{}]/g, encodeURIComponent);
+
 export function wrkrYml(f) {
   // A localhost address means nothing in CI or on a teammate's laptop: write a path (resolved against the preview) and no URL for agent readiness.
-  const given = f.config.url && !/localhost|127\.0\.0\.1|\[::1\]/.test(f.config.url) ? f.config.url : '';
+  const given = asValue(f.config.url && !/localhost|127\.0\.0\.1|\[::1\]/.test(f.config.url) ? f.config.url : '');
   const web = !!(f.config.url || f.app?.devPort);
   const url = given;
   const app = f.built ? (basename(f.built) === basename(f.root) ? '.' : basename(f.built)) : '';
@@ -148,7 +136,7 @@ ${url ? `  url: ${JSON.stringify(url)}\n` : ''}sync: true            # upload re
 }
 
 export function workflowYml(f) {
-  const url = f.config.url && !/localhost|127\.0\.0\.1/.test(f.config.url) ? f.config.url : '';
+  const url = asValue(f.config.url && !/localhost|127\.0\.0\.1/.test(f.config.url) ? f.config.url : '');
   return `# The wrkr on every pull request: code review, security, accessibility, agent readiness.
 # One check named "the wrkr", one summary comment, at most 10 inline comments. Settings: .wrkr.yml.
 # Written by \`npx thewrkr init\`; edit freely. https://github.com/thewrkr/wrkr
@@ -195,13 +183,13 @@ export function init(root, { force = false, facts = detect(root) } = {}) {
   const host = facts.git?.host;
   const other = host && host !== 'github' ? ciFileFor(host, { exists: (f) => existsSync(join(base, f)) }) : null;
   const ci = other ? [join(base, ...other.path.split('/')), other.text] : [join(base, '.github', 'workflows', 'wrkr.yml'), workflowYml(facts)];
-  const files = [[join(root, '.wrkr.yml'), wrkrYml(facts)], ci];
+  const files = [[root, join(root, '.wrkr.yml'), wrkrYml(facts)], [base, ...ci]].map(([top, file, text]) => ({ top, file, text, keep: existsSync(file) && !force }));
   const written = [], skipped = [];
+  for (const f of files) if (!f.keep) ownPlace(f.top, f.file); // all or nothing
   ensureWrkrIgnore(root);
-  for (const [file, text] of files) {
-    if (existsSync(file) && !force) { skipped.push(file); continue; }
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, text.replace(/\r?\n/g, '\n'));
+  for (const { top, file, text, keep } of files) {
+    if (keep) { skipped.push(file); continue; }
+    writeProject(top, file, text.replace(/\r?\n/g, '\n'));
     written.push(file);
   }
   return { written, skipped, host: host ?? null, next: other?.next ?? (host === 'bitbucket-server' ? 'Bitbucket Data Center has no built-in CI: run `npx thewrkr pr` from Jenkins or Bamboo (docs/git-hosts/bitbucket.md)' : null) };

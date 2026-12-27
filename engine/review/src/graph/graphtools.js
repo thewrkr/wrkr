@@ -52,7 +52,7 @@ export function graphTools(repo, { langs = [], budget = 12 } = {}) {
       let d = null;
       if (file) { const { symbols } = await repo.symbols(file, 'head'); const s = symbols.find((x) => x.name === name); if (s) d = { file, ...s }; }
       if (!d) d = (await defs(name, 1))[0];
-      if (!d) return `No definition of ${name} found.`;
+      if (!d) return `No definition of ${name} found.${file && repo.isNew(file) ? ` ${repo.isNew(file)}` : ''}`;
       const out = [];
       const names = [...new Set((d.calls || []).map((c) => c.split(/[.:]/).pop()).filter((b) => IDENT.test(b) && b.length >= 3 && !BUILTIN.has(b)))].slice(0, 20);
       // one batched search for every callee name instead of one per name
@@ -86,9 +86,10 @@ export function graphTools(repo, { langs = [], budget = 12 } = {}) {
     async read_file({ path: p, start = 1, end }) {
       const rel = String(p || '').replace(/\\/g, '/').replace(/^\/+/, '').replace(/^\.\//, '');
       if (!rel || rel.split('/').includes('..') || path.isAbsolute(rel)) return 'Only paths inside the repository can be read.';
+      // (Only saves reading. What may be read at all, repo.read decides.)
       if (isGenerated(rel)) return 'That file is generated; read its source instead.';
       const src = repo.read(rel, 'head');
-      if (src == null) return `No file ${rel} at the reviewed version.`;
+      if (src == null) return repo.isNew(rel) || `No file ${rel} at the reviewed version.`;
       const lines = src.split('\n');
       const s = Math.max(1, Number(start) || 1);
       const e = Math.min(lines.length, Number(end) || s + 199, s + 199);

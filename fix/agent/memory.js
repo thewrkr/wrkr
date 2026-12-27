@@ -15,9 +15,10 @@
 // Templates never hold file paths in their pattern, so anonymise() can strip
 // literal strings and repository identity and feed a shared library later.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { readTag, lineOf } from '../source.js';
+import { filesForAI, readOwn, writeProject } from '../../engine/project.js';
 
 export const SCHEMA = 'wrkr-fix-memory/1';
 // Keyed with the stable prefix too: new recipes, conventions or prompt rules ask again.
@@ -47,14 +48,13 @@ const sameSig = (a, b) => a.tag === b.tag && a.inner === b.inner && a.attrs.leng
 export class FixMemory {
   constructor(file) {
     this.file = file;
-    this.data = file && existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { schema: SCHEMA, templates: [] };
+    this.data = file && existsSync(file) ? JSON.parse(readOwn(process.cwd(), file)) : { schema: SCHEMA, templates: [] };
     this.added = 0;
   }
 
   save() {
     if (!this.file) return;
-    mkdirSync(dirname(this.file), { recursive: true });
-    writeFileSync(this.file, `${JSON.stringify(this.data, null, 1)}\n`);
+    writeProject(process.cwd(), this.file, `${JSON.stringify(this.data, null, 1)}\n`);
   }
 
   get templates() { return this.data.templates.filter((t) => !t.disabled); }
@@ -138,7 +138,7 @@ function applyLiteral(t, task, ctx) {
   const edits = [];
   for (const b of t.blocks) {
     const otherFile = b.rel && ctx.root ? join(ctx.root, b.rel) : null;
-    if (b.rel && !(otherFile && existsSync(otherFile))) return null;
+    if (b.rel && !(otherFile && filesForAI(ctx.root).file(b.rel))) return null;
     const candidates = b.css ? ctx.sheets.map((s) => ({ file: s.file, rel: s.rel, text: s.text }))
       : b.rel ? [{ file: otherFile, rel: b.rel, text: readFileSync(otherFile, 'utf8') }]
       : [{ file: task.m.file, rel: task.m.rel, text: task.m.text, near: task.m.tag.start }];

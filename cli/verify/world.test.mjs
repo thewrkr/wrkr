@@ -109,11 +109,14 @@ test('world: a side whose two runs disagree is said plainly; an intended differe
     makeWorldShop(dir);
     const change = changes(dir, 'main');
     const authored = { env: {}, outside: [], data: [], requests: [{ method: 'GET', path: '/products', why: 'the list' }] };
-    const run = async () => ({ code: 0, stdout: JSON.stringify({ sides: {
+    writeFileSync(join(dir, '.env'), 'TOKEN=mine\n'); writeFileSync(join(dir, 'Dockerfile'), `${readFileSync(join(dir, 'Dockerfile'), 'utf8')}\n`); // a change not committed, and a file git does not have
+    let head;
+    const run = async (docker, args, { input }) => (head = JSON.parse(input).trees.head.map((f) => f.path), { code: 0, stdout: JSON.stringify({ sides: {
       base: { status: 'passed', agreed: true, steps: [{ status: 200, body: { eur: '11.50' } }], cuts: [], gaps: [], seconds: 1 },
       head: { status: 'nondeterministic', agreed: false, differences: ['output.steps[0].body.id'], steps: [{ status: 200, body: { eur: '€11.50' } }], cuts: [], gaps: [{ code: 'network-escape', detail: 'tcp 10.0.0.9:5432' }], seconds: 1 } } }), stderr: '' });
     const provider = { call: async () => ({ data: { verdicts: [{ request: 1, verdict: 'intended', why: 'The euro sign is what the change is for.' }] } }) };
     const r = await verifyInWorld({ root: dir, change, provider, availability: { ok: true, docker: { cmd: 'docker', args: [], version: '29' }, entry: 'server.js' }, authored, run, runner: async () => 't' });
+    assert.ok(head.includes('Dockerfile') && !head.includes('.env'), 'the world gets what git has');
     assert.equal(r.findings.length, 0);
     assert.ok(r.notes.some((n) => /head's two runs in the same world disagreed \(output\.steps\[0\]\.body\.id\)/.test(n)));
     assert.ok(worldLines(r.world).some((l) => /Gaps: network-escape \(tcp 10\.0\.0\.9:5432\)/.test(l)));

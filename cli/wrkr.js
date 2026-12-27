@@ -4,13 +4,14 @@
 // accessibility and agent readiness are this package's own engines (cli/accessibility.js hosts their
 // full options).
 import '../engine/env.js';
-import { existsSync, statSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+import { newFiles, ownPlace, projectFile, readProject, writeProject } from '../engine/project.js';
+import { existsSync, statSync, readFileSync, appendFileSync } from 'node:fs';
 import { join, resolve, relative } from 'node:path';
 import { createInterface } from 'node:readline';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
-export const COMMANDS = ['init', 'check', 'review', 'security', 'accessibility', 'verify', 'fix', 'explain', 'dismiss', 'report', 'learnings', 'address-rate', 'ai', 'login', 'logout', 'sync', 'mcp', 'config', 'doctor', 'hook'];
+export const COMMANDS = ['init', 'check', 'review', 'security', 'accessibility', 'verify', 'fix', 'explain', 'dismiss', 'report', 'learnings', 'address-rate', 'ai', 'login', 'logout', 'sync', 'mcp', 'config', 'doctor', 'hook', 'trust'];
 const ALIASES = { a11y: 'accessibility', agents: 'agent-readiness' };
 // Older commands: still here, not in the help (accessibility's own: wrkr accessibility --help).
 const LEGACY = ['scan', 'map', 'agent', 'ledger', 'render', 'install-browser', 'setup', 'pr'];
@@ -42,6 +43,7 @@ Usage
   wrkr mcp [install claude|cursor|vscode|codex]
                                  the MCP server for your coding agent; install writes its settings
   wrkr config check|migrate      check .wrkr.yml, or rewrite an old one as version 1
+  wrkr trust [off]               yes to this project: its own linters and agent settings may run while you look at it
   wrkr doctor                    what is installed and set up here
   wrkr hook install|uninstall|status
                                  git hooks: secrets on commit, secrets + review + security on push
@@ -148,6 +150,8 @@ async function status(opts) {
   if (opts.json) { out(JSON.stringify({ repo, base, changed, ai: { source: ai.source, agent: ai.agent, label: ai.label }, config: f.config, ready: rows, cloud: cloudLine() }, null, 1)); return; }
   out(`the wrkr ${VERSION}`);
   out(repo ? `Repo: ${repo}${changed != null ? `, ${changed} file${changed === 1 ? '' : 's'} changed${base ? ` vs ${base.replace(/^origin\//, '')}` : ''}` : ''}.` : 'Here: not a git repository (review and security look at a git diff).');
+  const unseen = f.git ? newFiles(f.git.root) : '';
+  if (unseen) out(unseen);
   out(`AI: ${ai.label ?? 'none'}.`);
   const next = !f.git ? 'git init, then wrkr init' : changed ? 'wrkr check' : !existsSync(join(f.git.root, '.wrkr.yml')) ? 'wrkr init' : 'wrkr check';
   out(`Run: ${next}`);
@@ -181,6 +185,7 @@ async function skippedRun(check, note, status = 'skipped') {
 
 const isLocal = (u) => /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(u);
 
+let servedHere = false; // the accessibility check served a folder of the project
 async function runCheck(check, opts, deps, runs, { alone = false } = {}) {
   const { loadConfig } = await import('#config');
   const eff = loadConfig(process.cwd()).effective;
@@ -194,6 +199,9 @@ async function runCheck(check, opts, deps, runs, { alone = false } = {}) {
     const url = opts.url ?? abs[0] ?? (preview && eff.accessibility.urls?.[0] ? new URL(eff.accessibility.urls[0], preview).href : preview || undefined);
     if (!url && !eff.accessibility.app) return skippedRun(check, 'no URL to check: set accessibility.urls in .wrkr.yml, or pass --url');
     r = await tool(deps, 'check_accessibility', { url, app: url ? undefined : eff.accessibility.app, pages: eff.accessibility.pages, where: opts.where ?? 'local' });
+    servedHere ||= !url;
+    const kept = dataOf(r)?.not_given;
+    if (kept) err(`wrkr: ${kept}`);
   } else if (check === 'agent_readiness') {
     const cfgUrl = eff.agent_readiness.url && /^https?:/i.test(eff.agent_readiness.url) && !(process.env.CI && process.env.WRKR_PREVIEW_URL && isLocal(eff.agent_readiness.url)) ? eff.agent_readiness.url : undefined;
     const url = opts.url ?? cfgUrl ?? (process.env.WRKR_PREVIEW_URL || undefined);
@@ -291,6 +299,9 @@ export function exitFor(rs, { ci = !!process.env.CI, named = [], failOn = {} } =
 export const shortRef = (id) => { const i = id.indexOf(':'); if (i < 0) return id.slice(0, 12); const rest = id.slice(i + 1); return `${id.slice(0, i)}:${/^[0-9a-f]+$/i.test(rest) ? rest.slice(0, 8) : rest}`; };
 
 function printRuns(rs, opts, ai) {
+  // (said here once for every check that looks at the project's files)
+  const unseen = !opts.pr && !opts.diff && (servedHere || rs.some((r) => ['review', 'security', 'verify'].includes(r.check))) ? newFiles(resolve(opts.path ?? '.')) : '';
+  if (unseen && (opts.json || opts.sarif)) err(`wrkr: ${unseen}`);
   if (opts.json) { out(JSON.stringify({ schema: 'wrkr.check/v1', runs: rs, exit: exitFor(rs) }, null, 1)); return; }
   if (opts.sarif) { out(JSON.stringify(toSarif(rs), null, 1)); return; }
   const all = rs.flatMap((r) => r.findings.filter((f) => !f.dismissed && !f.merged_into).map((f) => ({ ...f, blocking: r.summary.blocking > 0 })));
@@ -307,6 +318,7 @@ function printRuns(rs, opts, ai) {
   const noAiReview = rs.some((r) => r.check === 'review' && r.ai?.source === 'none' && !notRun.includes(r));
   if (noAiReview) out('Not run: AI review (no AI): only secrets and eval were checked.');
   if (notRun.length) out(`Checked: ${ran.map((r) => NAMES[r.check] ?? r.check).join(', ') || 'nothing'}. Not run: ${notRun.map((r) => `${NAMES[r.check] ?? r.check} (${why(r)})`).join('; ')}.`);
+  if (unseen) out(unseen);
   for (const r of rs) {
     const { runLine } = runsMod;
     out(`  ${runLine(r)}`);
@@ -361,10 +373,8 @@ async function checkCommand(checks, opts) {
   const exitOpts = { named: opts.checks ? checks.map((c) => c.replace(/_/g, '-')) : [], failOn: Object.fromEntries(['review', 'security', 'accessibility', 'agent-readiness', 'verify'].map((k) => [k, effC[k.replace('-', '_')]?.fail_on ?? 'high'])) };
   process.exitCode = exitFor(rs, exitOpts);
   if (opts.out) {
-    const { mkdirSync } = await import('node:fs');
-    mkdirSync(resolve(opts.out), { recursive: true });
-    writeFileSync(join(resolve(opts.out), 'wrkr-check.json'), JSON.stringify({ schema: 'wrkr.check/v1', runs: rs, exit: exitFor(rs) }, null, 1));
-    writeFileSync(join(resolve(opts.out), 'wrkr.sarif'), JSON.stringify(toSarif(rs), null, 1));
+    writeProject(process.cwd(), join(opts.out, 'wrkr-check.json'), JSON.stringify({ schema: 'wrkr.check/v1', runs: rs, exit: exitFor(rs) }, null, 1));
+    writeProject(process.cwd(), join(opts.out, 'wrkr.sarif'), JSON.stringify(toSarif(rs), null, 1));
   }
   if (opts.post) {
     const { postSurface } = await import('./pr-surface.js');
@@ -498,7 +508,7 @@ async function reportCommand(rest, opts) {
   if (!['md', 'html', 'json'].includes(format)) fail('--format must be md, html or json');
   const acr = buildAcr({ product: String(opts.product ?? root.split(/[\\/]/).pop()), findings, runs });
   const text = format === 'json' ? JSON.stringify(acr, null, 1) : format === 'html' ? acrHtml(acr) : acrMarkdown(acr);
-  if (typeof opts.out === 'string') { writeFileSync(opts.out, text); out(`Wrote ${opts.out}: ${acr.summary['Does Not Support']} criteria not supported, ${acr.summary['Not Evaluated']} need a person, ${acr.summary.Supports} supported.`); return; }
+  if (typeof opts.out === 'string') { writeProject(process.cwd(), opts.out, text); out(`Wrote ${opts.out}: ${acr.summary['Does Not Support']} criteria not supported, ${acr.summary['Not Evaluated']} need a person, ${acr.summary.Supports} supported.`); return; }
   out(text);
   if (!runs.length) process.exitCode = 2;
 }
@@ -563,14 +573,16 @@ async function configCommand(rest, opts) {
   const { findConfigFile, parseConfig, migrate } = await import('#config');
   const file = findConfigFile(process.cwd());
   if (!file) { out('No .wrkr.yml here: every setting is the default (`wrkr init` writes one).'); return; }
-  const text = readFileSync(file, 'utf8');
+  let text;
+  try { text = readProject(process.cwd(), file); } catch (e) { fail(e.message); }
   const rel = relative(process.cwd(), file);
   if (rest[0] === 'migrate') {
     const m = migrate(text, { file });
     if (!m.changed) { out(`${rel} is already version 1.`); return; }
     if (opts['dry-run']) { out(m.text); return; }
-    writeFileSync(`${file}.bak`, text);
-    writeFileSync(file, m.text);
+    ownPlace(process.cwd(), file);
+    writeProject(process.cwd(), `${file}.bak`, text);
+    writeProject(process.cwd(), file, m.text);
     out(`Rewrote ${rel} as version 1 (it was the ${m.dialect} format); the old file is ${rel}.bak.${m.unmapped.length ? ` Not carried over: ${m.unmapped.join(', ')}.` : ''}`);
     return;
   }
@@ -589,6 +601,19 @@ function policyText(rules, allowedText) {
     ? `your org's AI policy, which overrides ${rules.fileName}${rules.message ? `: "${rules.message}"` : ''}`
     : rules.fileName;
   return `allowed: ${allowedText} (from ${by})`;
+}
+
+// ---- the yes to one project (engine/project.js) ----
+async function trustCommand(rest) {
+  if (rest[0] && rest[0] !== 'off') fail('wrkr trust, or wrkr trust off');
+  const { trust } = await import('../engine/project.js');
+  const { settingsPath } = await import('./ai/settings.js');
+  trust(process.cwd(), !rest[0]);
+  out(rest[0] ? 'Taken back: nothing this project brings is started while wrkr only looks at it.' : `Yes to this project, and to every change you check out in it later. While wrkr looks at it, these may now run:
+  its own linters (ESLint with its config, Ruff from its .venv)
+  what it sets for a coding agent that wrkr cannot keep from reading it (Codex, Gemini CLI, opencode, Copilot CLI)
+  the repro tests .wrkr.yml asks for (verify), in a container
+Kept for you alone in ${settingsPath()}. Take it back: wrkr trust off`);
 }
 
 // ---- doctor ----
@@ -625,21 +650,25 @@ async function doctor(opts) {
 const AGENTS_BLOCK = `<!-- wrkr:start -->
 ## Checks (the wrkr)
 Before you say a change is done, run \`npx thewrkr check\` (or call the \`check_change\` MCP tool) and fix
-what it finds; run it again until it is clean. \`wrkr explain <id>\` says why something is a problem;
+what it finds; run it again until it finds nothing. It does not look at new files: \`git add\` those that belong
+to the change, never one with secrets. The others may stay. \`wrkr explain <id>\` says why something is a problem;
 \`wrkr dismiss <id> "<reason>"\` records a false alarm. Settings: .wrkr.yml.
 <!-- wrkr:end -->
 `;
 
 async function initCommand(opts) {
   const { init } = await import('./start.js');
+  const agents = join(process.cwd(), 'AGENTS.md'), there = !!opts.agents && existsSync(agents);
+  const at = there ? projectFile(process.cwd(), agents) : agents; // it may be a link to the project's CLAUDE.md
+  if (!at) fail('AGENTS.md leads to a file that does not belong to this project');
+  if (opts.agents) ownPlace(process.cwd(), at); // asked before init writes the first file: all or nothing
   const r = init(process.cwd(), { force: !!opts.force });
   for (const f of r.written) out(`wrote ${relative(process.cwd(), f) || f}`);
   for (const f of r.skipped) out(`kept ${relative(process.cwd(), f) || f} (already there; --force rewrites it)`);
   if (opts.agents) {
-    const f = join(process.cwd(), 'AGENTS.md');
-    const has = existsSync(f) ? readFileSync(f, 'utf8') : '';
+    const has = there ? readFileSync(at, 'utf8') : '';
     if (has.includes('<!-- wrkr:start -->')) out('kept AGENTS.md (already has the wrkr block)');
-    else { appendFileSync(f, `${has && !has.endsWith('\n') ? '\n' : ''}${has ? '\n' : ''}${AGENTS_BLOCK}`); out(`${has ? 'added the wrkr block to' : 'wrote'} AGENTS.md`); }
+    else { writeProject(process.cwd(), at, `${has && !has.endsWith('\n') ? '\n' : ''}${has ? '\n' : ''}${AGENTS_BLOCK}`, appendFileSync); out(`${has ? 'added the wrkr block to' : 'wrote'} AGENTS.md`); }
   }
   out(r.next ? `next: ${r.next}; then commit them.` : 'next: commit these to check every pull request.');
 }
@@ -714,7 +743,7 @@ export async function run(argv = process.argv.slice(2)) {
       const weeks = Math.min(52, Math.max(1, Number(opts.weeks) || 8));
       const { records } = await addressRecords({ token, repo, api: process.env.GITHUB_API_URL || undefined, weeks, log: (m) => process.stderr.write(m + '\n') });
       const result = weekly(records, weeks);
-      if (opts.out) { const fs = await import('node:fs'); fs.mkdirSync(opts.out, { recursive: true }); fs.writeFileSync(`${opts.out}/wrkr-address-rate.json`, JSON.stringify({ ...result, records }, null, 1)); }
+      if (opts.out) writeProject(process.cwd(), `${opts.out}/wrkr-address-rate.json`, JSON.stringify({ ...result, records }, null, 1));
       out(opts.json ? JSON.stringify(result, null, 1) : addressMarkdown(result));
       return;
     }
@@ -739,6 +768,7 @@ export async function run(argv = process.argv.slice(2)) {
       return (await import('./mcp.js')).mcpCommand();
     }
     case 'config': return configCommand(rest, opts);
+    case 'trust': return trustCommand(rest);
     case 'doctor': return doctor(opts);
     case 'hook': return hookCommand(rest, opts);
     default: fail(`unknown command "${cmd}"\n\n${HELP}`);
@@ -747,4 +777,6 @@ export async function run(argv = process.argv.slice(2)) {
 
 import { pathToFileURL } from 'node:url';
 import { realpathSync } from 'node:fs';
-if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(resolve(process.argv[1]))).href) run();
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(resolve(process.argv[1]))).href) {
+  run().catch((e) => { if (e.sentence) fail(e.message); throw e; }); // sentence: written for the person, needs no stack trace
+}
