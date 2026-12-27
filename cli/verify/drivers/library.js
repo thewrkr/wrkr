@@ -16,6 +16,7 @@
 // A suite that is red on base and no redder on head is NOT flagged (0 false alarms).
 
 import { spawnSync } from 'node:child_process';
+import { projectEnv } from '../../../engine/project.js';
 
 const NOT_OK = /^(?:not ok(?:\s+\d+)?|FAIL|✗|×|✕)\s*[-)]?\s*(.+)$/;       // TAP / common fail lines
 const FAIL_COUNT = /(?:#\s*fail\s+(\d+)|(\d+)\s+failing|Tests:\s+(\d+)\s+failed)/i;
@@ -35,7 +36,7 @@ export function parseFailures(out) {
 // Run a package's test command in `dir`, capture the observation. `run` is injectable for tests.
 function runTests(dir, testCmd, run) {
   const exec = run || ((d, cmd) => {
-    const r = spawnSync(cmd, { cwd: d, shell: true, encoding: 'utf8', timeout: 10 * 60_000, windowsHide: true });
+    const r = spawnSync(cmd, { cwd: d, shell: true, env: projectEnv(), encoding: 'utf8', timeout: 10 * 60_000, windowsHide: true });
     return { exitCode: r.status, stdout: r.stdout, stderr: r.stderr, timedOut: r.error?.code === 'ETIMEDOUT' };
   });
   const o = exec(dir, testCmd) || {};

@@ -2,6 +2,65 @@
 
 All notable changes to the wrkr are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.0.3
+
+A security fix. Please update, above all if you look at projects or pull requests that somebody else wrote.
+
+Who is affected: everybody who ran 1.0.0, 1.0.1 or 1.0.2 on a project or a pull request that somebody else wrote, also
+in CI. Such a project could have programs started with your rights, although you only looked at it. It could have your
+code and your AI key sent to an address of its choice, and have files of yours, such as a `.env`, read or overwritten.
+We found this ourselves and know of nobody it happened to.
+
+What is different now:
+
+- **Programs.** wrkr starts only programs of yours, from your PATH, never one that belongs to the project. `review_bin`,
+  `security_bin`, `review.bin` and `security.bin` in `.wrkr.yml` are ignored: set `WRKR_REVIEW_BIN` or `WRKR_SECURITY_BIN`
+  in your shell. The project's own ESLint and Ruff, and repro tests that `.wrkr.yml` switches on, wait for your yes.
+- **Settings.** A `.env` that is in git no longer sets anything of wrkr's, and wrkr says so. Your own works as before.
+  Outside a git repository an installed copy does not read it at all: set it in the shell. `wrkr-review` alone reads no
+  `.env` any more.
+- **The address of the AI.** One that only `.wrkr.yml` or a coding agent names gets nothing until you name it too:
+  `WRKR_AI_URL`, or `--ai endpoint:<address>`.
+- **Your coding agent** starts in a folder of ours, may only read files of the project, and Claude Code is told to leave
+  the project's settings aside. Codex, Gemini CLI, opencode and Copilot CLI offer us no sure way for that, so they wait
+  for your yes.
+- **Your files.** wrkr reads only what belongs to the project, writes nothing through a link, and says what it left out.
+  An AI that asks wrkr for a file by its name gets only what git has. The local page server gives only what git has, or a
+  built folder that git ignores. A `CLAUDE.md` or `AGENTS.md` of your own that is a link to a file in your home is not
+  read any more: copy it into the project.
+- **Over `wrkr mcp`** a coding agent can only name folders and reports in the project wrkr was started in.
+- **New files are looked at only after `git add`**, by every check and by `wrkr fix`. wrkr tells you when there are some:
+  add those that belong to the change, never a file with secrets.
+- **In CI** the settings, ignore lists and learnings all come from the base branch, so a pull request cannot loosen its
+  own checks. The workflow that `wrkr init` writes takes an address from `.wrkr.yml` as plain text only.
+- **Your key for Anthropic or OpenAI went to your own AI address too**, when you had named one (`WRKR_AI_URL`,
+  `--ai endpoint:<address>`) and such a key was set. It now gets only `WRKR_AI_KEY`. **If you used such an address and the
+  server is not yours alone, or keeps logs, replace that key** at Anthropic or OpenAI.
+
+The scanner's own programs (`@thewrkr/security-<system>`) are 1.0.1 for this, and wrkr 1.0.3 asks for exactly those.
+`npm ci` in a clone of this repository works again: the lock file lacked them.
+
+**New: `wrkr trust`.** Your yes to one project, said once and kept in your own settings folder. It also holds for changes
+you check out there later. `wrkr trust off` takes it back.
+
+What you may have to do:
+
+- ESLint of your project in the review, or a coding agent other than Claude Code: run `wrkr trust` there once.
+- In CI, the same: a step `wrkr trust` before `wrkr check`. Only do this where you trust who can open a pull request.
+- An AI address only in `.wrkr.yml`: set `WRKR_AI_URL` as well, in CI too.
+- Your own AI address needs a key: set `WRKR_AI_KEY`. The one for Anthropic or OpenAI is not used for it any more.
+- A command in `WRKR_AGENT_CMD` now starts in our folder, so name its files with full paths.
+- A site that `accessibility.app` names and whose pages load files git does not have, from `node_modules` say: start it
+  yourself and pass its address with `--url`. A built folder that git ignores works as before. `wrkr fix` on a site
+  without a build leaves such files out as well.
+- An agent that works on several projects over MCP: start wrkr in each of them.
+
+What is not closed, so do not take wrkr as a shield against a hostile project: `wrkr verify` and `wrkr fix` run the project,
+and `wrkr check` includes verify when you gave it a start command or an address. `wrkr check` opens the web addresses
+`.wrkr.yml` names. A project that reaches you as an archive with its own `.git` folder can have programs started by git
+itself. And `npx thewrkr` inside a project lets npm follow that project's settings before we start: install it
+(`npm i -g thewrkr`) instead. SECURITY.md has the list.
+
 ## 1.0.2 (2026-12-23)
 
 A safety fix. If you use `wrkr verify`, please update.

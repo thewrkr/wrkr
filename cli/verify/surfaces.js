@@ -13,11 +13,12 @@
 // A surface: { kind, ecosystem?, workspace, dir, ... }. Kinds, ranked by reachability:
 //   gui · cli · api · web · library · worker.
 
-import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
-import { join, basename } from 'node:path';
+import { existsSync, readdirSync, statSync } from 'node:fs';
+import { join, basename, dirname } from 'node:path';
+import { projectFile, readProject } from '../../engine/project.js';
 import { cliSurfacesIn, librarySurfacesIn } from './ecosystems.js';
 
-const readJSON = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
+const readJSON = (f) => { try { return JSON.parse(readProject(dirname(f), f)); } catch { return null; } };
 
 const WEB_DEPS = ['react', 'react-dom', 'vue', 'svelte', '@sveltejs/kit', '@angular/core', 'next', 'nuxt', 'vite', 'solid-js', 'preact', 'astro', '@remix-run/react'];
 const SERVER_DEPS = ['express', 'fastify', 'koa', '@hapi/hapi', '@nestjs/core', 'hono', 'restify'];
@@ -31,7 +32,7 @@ const pickDevScript = (scripts = {}) => {
 const hasServiceDockerfile = (dir) => {
   const f = join(dir, 'Dockerfile');
   if (!existsSync(f)) return false;
-  try { return /^\s*(CMD|ENTRYPOINT)\b/im.test(readFileSync(f, 'utf8')); } catch { return false; }
+  try { return /^\s*(CMD|ENTRYPOINT)\b/im.test(readProject(dir, f)); } catch { return false; }
 };
 
 // Web / desktop-GUI / HTTP-API surfaces from a Node package.json (these stay Node-based for
@@ -72,7 +73,7 @@ const workspaceName = (dir) => readJSON(join(dir, 'package.json'))?.name || base
 function surfaceDirs(root) {
   const seen = new Set();
   const dirs = [];
-  const add = (dir) => { if (!seen.has(dir) && dirHasManifest(dir)) { seen.add(dir); dirs.push({ dir, workspace: workspaceName(dir) }); } };
+  const add = (dir) => { if (!seen.has(dir) && dirHasManifest(dir) && projectFile(root, dir)) { seen.add(dir); dirs.push({ dir, workspace: workspaceName(dir) }); } };
   add(root);
   const ws = readJSON(join(root, 'package.json'))?.workspaces;
   const globs = Array.isArray(ws) ? ws : Array.isArray(ws?.packages) ? ws.packages : [];

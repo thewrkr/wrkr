@@ -33,14 +33,14 @@ export function aiEnv(ai) {
   if (ai === false || ai === 'none') return { noLlm: true, env: {} };
   if (typeof ai === 'string') {
     if (ai.startsWith('agent:')) return { env: { WRKR_AGENT: ai.slice(6) } };
-    if (ai.startsWith('endpoint:')) return { env: { ANTHROPIC_BASE_URL: ai.slice(9), ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY || 'none' } };
+    if (ai.startsWith('endpoint:')) return { env: { ANTHROPIC_BASE_URL: ai.slice(9), ANTHROPIC_API_KEY: process.env.WRKR_AI_KEY || 'none' } };
     if (ai === 'key') return null;
     if (ai === 'credits') throw new Error('ai: credits run in the wrkr Cloud (POST /v1/reviews); this library runs the review here');
     throw new Error(`ai: unknown value "${ai}" (use auto, none, agent:<name>, endpoint:<URL>, or { key })`);
   }
   if (ai.agent) return { env: { WRKR_AGENT: ai.agent } };
   if (ai.agentCmd) return { env: { WRKR_AGENT_CMD: ai.agentCmd } };
-  if (ai.key || ai.endpoint) return { env: { ANTHROPIC_API_KEY: ai.key || process.env.ANTHROPIC_API_KEY || 'none', ...(ai.endpoint ? { ANTHROPIC_BASE_URL: ai.endpoint } : {}) } };
+  if (ai.key || ai.endpoint) return { env: { ANTHROPIC_API_KEY: ai.key || process.env.WRKR_AI_KEY || 'none', ...(ai.endpoint ? { ANTHROPIC_BASE_URL: ai.endpoint } : {}) } };
   if (ai.source === 'none') return { noLlm: true, env: {} };
   throw new Error('ai: give agent, agentCmd, key or endpoint');
 }

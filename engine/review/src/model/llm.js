@@ -50,6 +50,8 @@ function round(x) { return Math.round(x * 1e5) / 1e5; }
 let client = null;
 /** Forget the cached client (the library calls this when it changes the key or endpoint). */
 export function resetClient() { client = null; }
+/** Calls go to this address, with its own key (WRKR_AI_KEY), until resetClient. */
+export function useEndpoint(url) { client = new Anthropic({ baseURL: url, apiKey: process.env.WRKR_AI_KEY || 'none', maxRetries: 4, timeout: 15 * 60 * 1000 }); }
 export function getClient() {
   // Never a key or endpoint the AI policy rules out, whatever path got here.
   requireAllowed(process.env.ANTHROPIC_BASE_URL ? 'endpoint' : 'key');

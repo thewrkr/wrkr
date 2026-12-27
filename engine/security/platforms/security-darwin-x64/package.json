@@ -1,6 +1,6 @@
 {
   "name": "@thewrkr/security-darwin-x64",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "The wrkr security engine, prebuilt for darwin x64. Installed by @thewrkr/security; not meant to be installed on its own.",
   "license": "Apache-2.0",
   "os": [

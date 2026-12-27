@@ -15,9 +15,10 @@
 //   4. the settled render is the route's state: screen, errors, alerts,
 //      screenshot, recipe.
 import '../env.js';
+import { ownPlace, readOwn, writeProject } from '../project.js';
 import { chromium } from 'playwright';
 import { launchOptions } from '../browser.js';
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { INPAGE } from './inpage.js';
@@ -29,6 +30,7 @@ import { kindErr, LIST_M, TEXT_M, textAnswer, selfId, SELF_ID_PATH, inValues, sh
 import { readCode, typeFacts, guardFacts, truthyFacts, falsyFacts, absentFacts, cookieNames, compareFacts, defaultFacts, screenFields, holderFacts, hasFacts, copyReadFacts, nullFacts } from './code.mjs';
 
 const args = process.argv.slice(2);
+const keepFile = (file, text) => writeProject(process.cwd(), file, text);
 const opt = (k, d) => (args.includes(k) ? args[args.indexOf(k) + 1] : d);
 const appUrl = args[0];
 const routesFile = opt('--routes');
@@ -41,7 +43,6 @@ const only = opt('--only')?.split(',');
 const CATCH_ALL = /\(\.\*\)|(^|\/)\*\w*$/;
 const ROUNDS = Number(opt('--rounds', 4));
 const PAR = Number(opt('--par', 3));
-mkdirSync(out, { recursive: true });
 
 const origin = new URL(appUrl).origin;
 const base = new URL(appUrl).pathname.replace(/\/$/, '');
@@ -58,7 +59,6 @@ const ENGINE = createHash('sha256').update(['map.mjs', 'code.mjs', 'inpage.js', 
 const BUILD = createHash('sha256').update([...chunks].map((c) => createHash('sha256').update(c).digest('hex')).sort().join()).digest('hex').slice(0, 16);
 const CACHE = opt('--cache', '.statemap-cache');
 const appKey = createHash('sha256').update(appUrl).digest('hex').slice(0, 12);
-mkdirSync(CACHE, { recursive: true });
 const TYPES = typeFacts(chunks);
 const GUARD_EQ = guardFacts(chunks);
 const NEED = truthyFacts(chunks);
@@ -856,11 +856,11 @@ const onRoute = (got, at) => { const p = (u) => (HASH ? hashRoute(u) ?? '/' : St
 const isOut = (r, at) => r.signIn || (r.at.split(/[?#]/)[0] !== (base + at).split(/[?#]/)[0] && /login|sign.?in|auth/i.test(r.at));
 async function findSession() {
   const cached = join(CACHE, appKey + '-session.json');
-  if (existsSync(cached) && !args.includes('--relearn')) { const t = JSON.parse(readFileSync(cached, 'utf8')); for (const [k, v] of t.choices ?? []) CHOICE.set(k, v ?? undefined); return t; }
+  if (existsSync(cached) && !args.includes('--relearn')) { const t = JSON.parse(readOwn(process.cwd(), cached)); for (const [k, v] of t.choices ?? []) CHOICE.set(k, v ?? undefined); return t; }
   // (Learning again, the sign-in found before is tried first: if it still keeps a page signed in,
   // or none was found then either, it stands. Directus's search took half an hour each relearn.)
   if (existsSync(cached)) {
-    const t = JSON.parse(readFileSync(cached, 'utf8'));
+    const t = JSON.parse(readOwn(process.cwd(), cached));
     const some = Object.keys(t.forms ?? {}).length || (t.cookies ?? []).length || (t.choices ?? []).length || t.flip;
     if (!some) { console.log('sign-in: none found before; not searched again'); return t; }
     for (const [k, v] of t.choices ?? []) CHOICE.set(k, v ?? undefined);
@@ -993,11 +993,11 @@ async function findSession() {
       else for (const k of flips) CHOICE.delete(k);
       if (process.env.SM_DEBUG) console.log(`  flip ${flips.length} tested fields absent: ${ok}${ok ? ' keeps ' + t.choices.map(([k]) => k).join(', ') : ''}`);
     }
-    if (ok) { console.log('sign-in: ' + JSON.stringify(t) + ' keeps ' + probe + ' signed in'); writeFileSync(cached, JSON.stringify(t)); return t; }
+    if (ok) { console.log('sign-in: ' + JSON.stringify(t) + ' keeps ' + probe + ' signed in'); keepFile(cached, JSON.stringify(t)); return t; }
   }
   console.log('sign-in: nothing tried kept ' + probe + ' signed in (' + tries.length + ' tries: cookies ' + (COOKIES.join(', ') || 'none') + '; storage ' + (keys.join(', ') || 'none') + ')');
   // (Learned once, that too: none of it is tried again on the same build.)
-  writeFileSync(cached, JSON.stringify({ forms: {} }));
+  keepFile(cached, JSON.stringify({ forms: {} }));
   return { forms: {} };
 }
 // (A hash router the code names in a way minifying hides: the start page lands at #/.)
@@ -1051,8 +1051,8 @@ async function learnFirstRun() {
 const localApp = !Object.keys(session.forms ?? {}).length && !(session.cookies ?? []).length && !session.choices?.length;
 if (!session.setup && localApp) {
   const cached = join(CACHE, appKey + '-setup.json');
-  if (existsSync(cached) && !args.includes('--relearn')) session.setup = JSON.parse(readFileSync(cached, 'utf8')).setup ?? null;
-  else { session.setup = await learnFirstRun(); writeFileSync(cached, JSON.stringify({ setup: session.setup })); }
+  if (existsSync(cached) && !args.includes('--relearn')) session.setup = JSON.parse(readOwn(process.cwd(), cached)).setup ?? null;
+  else { session.setup = await learnFirstRun(); keepFile(cached, JSON.stringify({ setup: session.setup })); }
 }
 
 // ---- seed: one item of each list, added the user's way (see seed.mjs) ----
@@ -1064,7 +1064,7 @@ if (!session.setup && localApp) {
 if (session.setup && localApp && !args.includes('--no-seed')) {
   const cached = join(CACHE, appKey + '-seed.json');
   if (existsSync(cached) && !args.includes('--relearn')) {
-    const c = JSON.parse(readFileSync(cached, 'utf8'));
+    const c = JSON.parse(readOwn(process.cwd(), cached));
     SEED = c.seed; for (const [k, v] of c.ids ?? []) SEED_IDS.set(k, v); if (c.setup !== undefined) session.setup = c.setup; if (c.cold) START_COLD = true;
   } else {
     const t0 = Date.now(), deadline = t0 + Number(process.env.SM_SEED_MS ?? 20 * 60000);
@@ -1112,7 +1112,7 @@ if (session.setup && localApp && !args.includes('--no-seed')) {
       }
     }
     console.log(`seed: ${SEED_IDS.size} item address(es) from ${lists.length} list(s) in ${Math.round((Date.now() - t0) / 1000)} s`);
-    writeFileSync(cached, JSON.stringify({ seed: SEED, ids: [...SEED_IDS], setup: session.setup, cold: START_COLD }));
+    keepFile(cached, JSON.stringify({ seed: SEED, ids: [...SEED_IDS], setup: session.setup, cold: START_COLD }));
   }
 }
 
@@ -1123,7 +1123,7 @@ if (session.setup && localApp && !args.includes('--no-seed')) {
 const t1 = Date.now();
 let renders = 0;
 const load = (file) => {
-  const c = JSON.parse(readFileSync(file, 'utf8'));
+  const c = JSON.parse(readOwn(process.cwd(), file));
   for (const [ep, paths] of Object.entries(c.learned)) learned.set(ep, new Map(Object.entries(paths).map(([p, k]) => [p, new Set(k)])));
   for (const [k, v] of Object.entries(c.formats)) FORMATS.set(k, v);
   for (const k of c.lists ?? []) LIST_ROOTS.add(k);
@@ -1132,7 +1132,7 @@ const load = (file) => {
   if (c.gates?.length) console.log(`map: held past the app's own gate: ${c.gates.map(([k, v, a]) => `${k} = ${a ? '(absent)' : JSON.stringify(v)}`).join(', ')}`);
   return new Set(c.routes ?? []);
 };
-const save = (file, done) => writeFileSync(file, JSON.stringify({ app: appUrl, build: BUILD, routes: [...done], formats: Object.fromEntries(FORMATS), lists: [...LIST_ROOTS], gates: [...GATE_SET].map(([k, v]) => [k, v ?? null, v === undefined]), learned: Object.fromEntries([...learned].map(([k, v]) => [k, Object.fromEntries([...v].map(([p, s]) => [p, [...s]]))])) }));
+const save = (file, done) => keepFile(file, JSON.stringify({ app: appUrl, build: BUILD, routes: [...done], formats: Object.fromEntries(FORMATS), lists: [...LIST_ROOTS], gates: [...GATE_SET].map(([k, v]) => [k, v ?? null, v === undefined]), learned: Object.fromEntries([...learned].map(([k, v]) => [k, Object.fromEntries([...v].map(([p, s]) => [p, [...s]]))])) }));
 const exact = join(CACHE, `${appKey}-${BUILD}.json`), last = join(CACHE, `${appKey}-latest.json`);
 let LEARNED_MORE = false; // (landing learned past an error: the map is saved again)
 // (A cached map knows which routes it learned: only routes it hasn't are learned now.
@@ -1750,7 +1750,7 @@ async function settleLandingIn(route, known, given, sess, carry, depth = 0, pass
 }
 // (Every route that doesn't land is settled; the answers are cached with the map.)
 const landingFile = join(CACHE, `${appKey}-${BUILD}-${ENGINE}-landing.json`);
-if (existsSync(landingFile) && !args.includes('--relearn')) for (const [route, set] of JSON.parse(readFileSync(landingFile, 'utf8'))) ROUTE_CHOICE.set(route, new Map(set));
+if (existsSync(landingFile) && !args.includes('--relearn')) for (const [route, set] of JSON.parse(readOwn(process.cwd(), landingFile))) ROUTE_CHOICE.set(route, new Map(set));
 else {
   const known = [];
   LANDING_T0 = Date.now();
@@ -1784,7 +1784,7 @@ else {
     await settleWide(left);
     LEARNED_MORE = true;
   }
-  writeFileSync(landingFile, JSON.stringify([...ROUTE_CHOICE].map(([r, m]) => [r, [...m]])));
+  keepFile(landingFile, JSON.stringify([...ROUTE_CHOICE].map(([r, m]) => [r, [...m]])));
   if (LEARNED_MORE || GATES.length) { save(exact, done); save(last, done); }
 }
 
@@ -1792,7 +1792,7 @@ else {
 // (A repair tried here and failed, late or signed out, is kept with the map: a later run of
 // the same build does not search again. One that worked is kept in the landing answers.)
 const triedFile = join(CACHE, `${appKey}-${BUILD}-${ENGINE}-tried.json`);
-const TRIED = new Set(existsSync(triedFile) && !args.includes('--relearn') ? JSON.parse(readFileSync(triedFile, 'utf8')) : []);
+const TRIED = new Set(existsSync(triedFile) && !args.includes('--relearn') ? JSON.parse(readOwn(process.cwd(), triedFile)) : []);
 const states = [];
 // (Which clicks on a sign-in page, signed out, send the user to a provider: each control
 // clicked in a render of its own, and the provider stand-in's hops back kept. Once per app.)
@@ -1821,16 +1821,16 @@ async function providerScan() {
 // sign-up page is a signed-out user's page, and a signed-in one is sent away from it.)
 // (states.json is written as each state is kept, marked partial until the run ends: a run cut
 // short by its time limit still leaves every route it reached, to be scored.)
-function writeStates(partial) { writeFileSync(join(out, 'states.json'), JSON.stringify({ app: appUrl, ...(partial ? { partial: true } : {}), states, formats: Object.fromEntries(FORMATS), learned: Object.fromEntries([...learned].map(([k, v]) => [k, Object.fromEntries([...v].map(([p, s]) => [p, [...s]]))])) }, null, 1)); }
+function writeStates(partial) { keepFile(join(out, 'states.json'), JSON.stringify({ app: appUrl, ...(partial ? { partial: true } : {}), states, formats: Object.fromEntries(FORMATS), learned: Object.fromEntries([...learned].map(([k, v]) => [k, Object.fromEntries([...v].map(([p, s]) => [p, [...s]]))])) }, null, 1)); }
 const keep = async (r, route, at, id, auth) => {
-  await r.page?.screenshot({ path: join(out, `${id}.png`) }).catch(() => {});
+  await r.page?.screenshot({ path: ownPlace(process.cwd(), join(out, `${id}.png`)) }).catch(() => {});
   const at2 = HASH ? r.at : r.at.startsWith(base) ? r.at.slice(base.length) || '/' : r.at;
   const st = { id, route, auth, at: at2, screen: r.screen.replace(/\s+/g, ' ').trim(), alerts: r.alerts, errors: [...r.errors, ...appErrs(r)], signIn: r.signIn, phase: 'settled',
     recipe: { address: at, signedIn: auth, bodies: Object.fromEntries(r.asked), ...(CLICKS.has(route) ? { click: CLICKS.get(route) } : {}) } };
   st.text = st.screen.slice(0, 160); st.textLength = st.screen.length;
   // (WRKR_AGENT=1: the state's agent facts too, for `wrkr agent --statemap` (engine/agent).)
   if (process.env.WRKR_AGENT === '1' && r.page) st.agent = await agentFacts(r.page).catch((e) => ({ error: String(e.message).slice(0, 200) }));
-  states.push(st); writeStates(true); writeFileSync(triedFile, JSON.stringify([...TRIED]));
+  states.push(st); writeStates(true); keepFile(triedFile, JSON.stringify([...TRIED]));
   console.log(`${id} ${route}${auth ? '' : ' (signed out)'} -> ${at2} (${Math.round((Date.now() - t1) / 1000)} s)${r.signIn ? ' [sign-in]' : ''}${r.errors.length ? ` | error: ${r.errors[0].slice(0, 90)}` : ''}`);
 };
 await inBatches(routes.map((r, i) => [r, i]), async ([route, idx]) => {
@@ -1884,9 +1884,9 @@ await inBatches(routes.map((r, i) => [r, i]), async ([route, idx]) => {
 });
 states.sort((a, b) => a.id.localeCompare(b.id));
 writeStates(false);
-writeFileSync(triedFile, JSON.stringify([...TRIED]));
-writeFileSync(landingFile, JSON.stringify([...ROUTE_CHOICE].map(([r, m]) => [r, [...m]])));
-writeFileSync(join(out, 'routes.json'), JSON.stringify({ denominator: denom }));
+keepFile(triedFile, JSON.stringify([...TRIED]));
+keepFile(landingFile, JSON.stringify([...ROUTE_CHOICE].map(([r, m]) => [r, [...m]])));
+keepFile(join(out, 'routes.json'), JSON.stringify({ denominator: denom }));
 if (LIST_ADDED) { save(exact, done); save(last, done); }
 console.log(`${states.length} routes mapped, ${renders} renders, ${Math.round((Date.now() - t1) / 1000)} s; states.json in ${out}`);
 await browser.close().catch(() => {});

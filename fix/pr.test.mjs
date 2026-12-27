@@ -94,9 +94,9 @@ test('wrkr fix --pr: a branch with the proven fix is pushed and a pull request o
   assert.match(opened[0].b.body, /Proven: lastN drops the newest value/);
   assert.match(opened[0].b.body, /repro before: failed, as it should/);
   // The branch is on the remote with the fix and its test; the user's checkout is unchanged.
-  const remoteFile = git(bare, ['show', `${r.branch}:src/stats.js`]);
+  const remoteFile = git(bare, ['--git-dir=.', 'show', `${r.branch}:src/stats.js`]);
   assert.doesNotMatch(remoteFile, /values\.length - 1/);
-  assert.ok(git(bare, ['show', `${r.branch}:test/wrkr-fix-lastn.test.mjs`]));
+  assert.ok(git(bare, ['--git-dir=.', 'show', `${r.branch}:test/wrkr-fix-lastn.test.mjs`]));
   assert.match(fs.readFileSync(path.join(dir, 'src/stats.js'), 'utf8'), /values\.length - 1/);
   assert.equal(git(dir, ['rev-parse', '--abbrev-ref', 'HEAD']), 'change');
   assert.equal(git(dir, ['status', '--porcelain']), '');
@@ -111,8 +111,8 @@ test('@wrkr fix on a pull request: the applied fix is committed on its branch an
   const r = commitToBranch(dir, [fx]);
   assert.equal(r.error, undefined, r.error);
   assert.equal(r.pushed, true);
-  assert.equal(git(bare, ['rev-parse', 'change']), r.commit);
-  assert.match(git(bare, ['log', '-1', '--format=%B', 'change']), /fix: lastN drops the newest value[\s\S]*proven; repro before failed, as it should/);
+  assert.equal(git(bare, ['--git-dir=.', 'rev-parse', 'change']), r.commit);
+  assert.match(git(bare, ['--git-dir=.', 'log', '-1', '--format=%B', 'change']), /fix: lastN drops the newest value[\s\S]*proven; repro before failed, as it should/);
 });
 
 test('dependency versions: npm keeps ^ and ~, requirements, Cargo, go.mod; unknown entries are named', () => {

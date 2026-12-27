@@ -6,11 +6,10 @@
 //   describe  the PR's title, description, labels, review effort (1-5) and merge risk
 // request: { kind, question?, finding?: { file, line, title, why|message, ... } }
 // Prints { schema: 'wrkr.ask/v1', kind, answer, fix?, title?, description?, labels?, effort?, risk?, risk_reason?, cost }.
-import fs from 'node:fs';
-import path from 'node:path';
 import { runReview } from '../surface/cli.js';
 import { callJSON, Ledger, DEFAULT_MODELS, hasAI, setAgentCwd } from '../model/llm.js';
 import { git } from '../source/git.js';
+import { filesForAI } from '../../../project.js';
 
 const MAX_CONTEXT = 90000; // characters of context sent with one question
 
@@ -44,7 +43,7 @@ const DESCRIBE = {
 
 function slice(root, file, from, to) {
   try {
-    const lines = fs.readFileSync(path.join(root, file), 'utf8').split('\n');
+    const lines = filesForAI(root).read(file).split('\n');
     return { text: lines.slice(from - 1, to).map((l, i) => `${String(from + i).padStart(5)} ${l}`).join('\n'), lines };
   } catch { return { text: '(file not readable at the head of the pull request)', lines: null }; }
 }

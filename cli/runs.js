@@ -1,7 +1,9 @@
 // Every check's result as one envelope, wrkr.report/v1, kept in .wrkr/runs/<id>.json and the
 // unit of `wrkr sync` (POST /v1/uploads). Findings carry file, line, severity, how it was checked
 // and a fix when there is one; snippets are cut to 5 lines and whole files are never included.
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { settingsText } from '../engine/config/index.js';
+import { readOwn, writeProject } from '../engine/project.js';
 import { join } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -103,7 +105,7 @@ export function makeRun({ root, check, raw, ai = { source: 'none' }, where = pro
   else if (name === 'accessibility') findings = a11yFindings(raw?.report ?? raw);
   else if (name === 'agent-readiness') findings = agentFindings(raw?.result ?? raw);
   // What this repository learned from dismissals (.wrkr/learnings.json): matching findings arrive dismissed.
-  const learned = root ? applyLearnings(findings, readLearnings(root)) : 0;
+  const learned = root ? applyLearnings(findings, readLearnings(root, settingsText)) : 0;
   const open = findings.filter((f) => !f.dismissed);
   const by = Object.fromEntries(SEVERITIES.map((s) => [s, open.filter((f) => f.severity === s).length]).filter(([, n]) => n));
   const blocking = open.filter((f) => blocks(f, failOn)).length;
@@ -137,16 +139,15 @@ const SOURCES = ['agent', 'key', 'endpoint', 'credits', 'none'];
 
 export function saveRun(root, run, raw) {
   ensureWrkrIgnore(root);
-  mkdirSync(runsDir(root), { recursive: true });
-  writeFileSync(join(runsDir(root), `${run.id}.json`), JSON.stringify(run, null, 1));
-  if (raw !== undefined) { mkdirSync(join(root, '.wrkr', 'raw'), { recursive: true }); writeFileSync(join(root, '.wrkr', 'raw', `${run.id}.json`), JSON.stringify(raw)); }
+  writeProject(root, join(runsDir(root), `${run.id}.json`), JSON.stringify(run, null, 1));
+  if (raw !== undefined) writeProject(root, `.wrkr/raw/${run.id}.json`, JSON.stringify(raw));
   return run;
 }
 
 export function listRuns(root) {
   const d = runsDir(root);
   if (!existsSync(d)) return [];
-  return readdirSync(d).filter((f) => f.endsWith('.json')).sort().map((f) => { try { return JSON.parse(readFileSync(join(d, f), 'utf8')); } catch { return null; } }).filter((r) => r?.schema === SCHEMA);
+  return readdirSync(d).filter((f) => f.endsWith('.json')).sort().map((f) => { try { return JSON.parse(readOwn(root, join(d, f))); } catch { return null; } }).filter((r) => r?.schema === SCHEMA);
 }
 
 /** Findings of the latest run of each check, dismissed ones marked. */
@@ -160,10 +161,10 @@ export function latestFindings(root) {
 // The findings a person was just shown, in order, so `wrkr fix 2` means the second one on screen.
 const listFile = (root) => join(root, '.wrkr', 'last-list.json');
 export function rememberList(root, ids) {
-  try { mkdirSync(join(root, '.wrkr'), { recursive: true }); writeFileSync(listFile(root), JSON.stringify(ids)); } catch { /* read-only checkout: numbers fall back to the global order */ }
+  try { writeProject(root, listFile(root), JSON.stringify(ids)); } catch { /* read-only checkout: numbers fall back to the global order */ }
 }
 export function lastList(root) {
-  try { const ids = JSON.parse(readFileSync(listFile(root), 'utf8')); return Array.isArray(ids) && ids.length ? ids : null; } catch { return null; }
+  try { const ids = JSON.parse(readOwn(root, listFile(root))); return Array.isArray(ids) && ids.length ? ids : null; } catch { return null; }
 }
 /** The finding whose id (or check-prefixed id) is `id` or starts with it. { id } | { ambiguous: n } | {}. */
 export function matchId(findings, id) {
@@ -175,7 +176,7 @@ export function matchId(findings, id) {
 }
 
 const dismissedFile = (root) => join(root, '.wrkr', 'dismissed.json');
-export function readDismissed(root) { try { return JSON.parse(readFileSync(dismissedFile(root), 'utf8')); } catch { return {}; } }
+export function readDismissed(root) { try { return JSON.parse(readOwn(root, dismissedFile(root))); } catch { return {}; } }
 /**
  * Not a problem here: remembered by id (.wrkr/dismissed.json) and learned as a pattern
  * (.wrkr/learnings.json, committed) so findings like it in that folder are skipped too.
@@ -183,8 +184,7 @@ export function readDismissed(root) { try { return JSON.parse(readFileSync(dismi
 export function dismiss(root, id, reason, { by = null } = {}) {
   const all = readDismissed(root);
   all[id] = { reason, at: new Date().toISOString() };
-  mkdirSync(join(root, '.wrkr'), { recursive: true });
-  writeFileSync(dismissedFile(root), JSON.stringify(all, null, 1));
+  writeProject(root, dismissedFile(root), JSON.stringify(all, null, 1));
   const finding = latestFindings(root).find((f) => f.id === id || f.tool_id === id);
   const learning = finding ? addLearning(root, finding, reason, { by }) : null;
   return { ...all[id], learning };

@@ -4,9 +4,10 @@
 // apply. What does not fit is in the wrkr-fix workflow artifact.
 //   node fix/body.js pr <wrkr-fix dir>       FIXES.md, shortened if needed
 //   node fix/body.js comment <wrkr-fix dir>  FIXES.md + proven patch + suggested edits
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readOwn } from '../engine/project.js';
 
 export const GITHUB_BODY_LIMIT = 65536;
 const len = (s) => [...s].length;
@@ -45,7 +46,7 @@ export function commentBody({ fixesMd, patch = '', suggestions = '' }, limit = G
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const [mode, dir] = process.argv.slice(2);
-  const read = (f) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), 'utf8') : '');
+  const read = (f) => (existsSync(join(dir, f)) ? readOwn(process.cwd(), join(dir, f)) : '');
   if (mode === 'pr') process.stdout.write(prBody(read('FIXES.md')));
   else if (mode === 'comment') process.stdout.write(commentBody({ fixesMd: read('FIXES.md'), patch: read('fixes.patch'), suggestions: read('suggestions.patch') }));
   else { console.error('usage: node fix/body.js pr|comment <wrkr-fix dir>'); process.exit(2); }

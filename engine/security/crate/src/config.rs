@@ -18,6 +18,7 @@
 //! ```
 //! A small YAML subset is supported (scalars, `[a, b]` lists, `- item` lists).
 
+use crate::git_out;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -35,13 +36,20 @@ pub struct Config {
     pub license_include_dev: Option<bool>,
 }
 
-pub fn load(root: &Path) -> Config {
-    for name in [".wrkr.yml", ".wrkr.yaml"] {
-        if let Ok(t) = std::fs::read_to_string(root.join(name)) {
-            return parse(&t);
+/// With WRKR_CONFIG_REF (CI sets it to the pull request's base branch) the file as committed there: a pull request cannot
+/// loosen its own settings. The same rule as settingsText in engine/config/index.js.
+pub fn load(root: &Path) -> Result<Config, String> {
+    let at = std::env::var("WRKR_CONFIG_REF").ok().filter(|r| !r.is_empty());
+    if let Some(r) = &at {
+        if git_out(root, &["rev-parse", "--verify", "--quiet", &format!("{r}^{{commit}}")]).is_none() {
+            return Err(format!("cannot read .wrkr.yml from {r}: that git ref is not here (fetch it first)"));
         }
     }
-    Config::default()
+    let read = |name: &str| match &at {
+        Some(r) => git_out(root, &["show", &format!("{r}:./{name}")]),
+        None => std::fs::read_to_string(root.join(name)).ok(),
+    };
+    Ok([".wrkr.yml", ".wrkr.yaml"].iter().find_map(|n| read(n)).map(|t| parse(&t)).unwrap_or_default())
 }
 
 fn scalar(s: &str) -> String {

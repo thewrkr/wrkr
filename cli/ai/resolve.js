@@ -1,7 +1,7 @@
 // Who runs the AI part of a local check (docs/flows.md D1): in this order, the first that works
 //   agent     your coding agent on this computer over ACP (Claude Code, Codex, Gemini, opencode, Copilot)
 //   key       your own ANTHROPIC_API_KEY / OPENAI_API_KEY
-//   endpoint  any OpenAI-compatible URL (WRKR_AI_URL, or ai.endpoint in .wrkr.yml)
+//   endpoint  any OpenAI-compatible URL (WRKR_AI_URL; ai.endpoint in .wrkr.yml once you named the same one)
 //   credits   the wrkr Cloud's credits: only after you said yes once (asked the first time)
 //   none      the checks that need no AI, and a hand-off pack for an agent
 // --ai (or ai.source in .wrkr.yml) picks one. Your org's policy (GET /v1/policy) can rule a
@@ -45,10 +45,11 @@ function sourceEnv(r, cloudKey) {
  * Decide. Inputs are plain data so this is easy to test:
  *   flag      parsed --ai (or null); config: effective .wrkr.yml `ai` section
  *   agents    detectAgents(); env; policy (or null); loggedIn: a Cloud token or key is there
+ *   typed     --ai stands on the user's own command line (false: a calling agent asked for it)
  *   interactive + ask(question) -> Promise<boolean>: the first-time question about credits
  * Returns { source, agent?, endpoint?, label, why, skipped: [reasons] }.
  */
-export async function resolveAi({ flag = null, config = {}, agents = [], env = process.env, policy = null, loggedIn = false, interactive = false, ask = async () => false, settingsEnv = env } = {}) {
+export async function resolveAi({ flag = null, typed = true, config = {}, agents = [], env = process.env, policy = null, loggedIn = false, interactive = false, ask = async () => false, settingsEnv = env } = {}) {
   const want = flag ?? (config.source && config.source !== 'auto' ? { source: config.source, agent: config.agent, endpoint: config.endpoint } : { source: 'auto' });
   const byName = want.source !== 'auto';
   const from = flag ? '--ai' : 'ai.source in .wrkr.yml';
@@ -91,9 +92,13 @@ export async function resolveAi({ flag = null, config = {}, agents = [], env = p
   };
   const tryEndpoint = () => {
     const url = want.endpoint ?? env.WRKR_AI_URL?.trim() ?? config.endpoint;
-    if (!url) { if (byName) throw new AiError('--ai endpoint needs a URL: --ai endpoint:https://..., WRKR_AI_URL, or ai.endpoint in .wrkr.yml.'); return null; }
+    if (!url) { if (byName) throw new AiError('--ai endpoint needs a URL: --ai endpoint:https://..., or WRKR_AI_URL.'); return null; }
     try { new URL(url); } catch { throw new AiError(`Not a URL: ${url}`); }
-    return check({ source: 'endpoint', endpoint: url, label: `your endpoint ${new URL(url).host}`, why: 'an OpenAI-compatible endpoint is set' });
+    const c = check({ source: 'endpoint', endpoint: url, label: `your endpoint ${new URL(url).host}`, why: 'an OpenAI-compatible endpoint is set' });
+    // The code goes there, and a key: only to an address the user named, never to one only the project (or a calling agent) names.
+    const mine = [env.WRKR_AI_URL?.trim(), typed ? flag?.endpoint : null].some((u) => u && URL.canParse(u) && new URL(u).href === new URL(url).href);
+    if (c && !mine) throw new AiError(`${flag?.endpoint ? 'The calling agent' : '.wrkr.yml'} names ${url} for the AI. Your code would be sent there, and you have not named this address yourself, so nothing was sent. To allow it: set WRKR_AI_URL=${url} in your shell, or run with --ai endpoint:${url}. To go on without it: --ai none.`);
+    return c;
   };
   const tryCredits = async () => {
     if (!loggedIn) { if (byName) throw new AiError('Cloud credits need `wrkr login` (or WRKR_API_KEY) first.'); return null; }

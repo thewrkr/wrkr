@@ -1,26 +1,11 @@
 // AI triage on your own coding agent (Claude Code, Codex, Gemini CLI, Copilot CLI, OpenCode,
 // or any ACP agent via WRKR_AGENT_CMD): no key, your plan pays, $0 to the wrkr.
-// The ACP client (acp.mjs) is shared word for word with @thewrkr/review; the agent may read
-// files in the repository and nothing else (every edit and command is refused).
+// The ACP client and the list of agents are the review's; the agent may read files in the
+// repository and nothing else (every edit and command is refused).
 
-import { AcpAgent, extractJSON, findClaude, schemaErrors, splitCmd } from "./acp.mjs";
+import { AcpAgent, extractJSON, schemaErrors } from "../../review/src/model/acp.js";
 
-const KNOWN = {
-  claude: { label: "Claude Code", cmd: ["npx", "-y", "@agentclientprotocol/claude-agent-acp@0.116.0"], env: () => { const exe = findClaude(); return exe ? { CLAUDE_CODE_EXECUTABLE: exe } : {}; } },
-  codex: { label: "Codex", cmd: ["npx", "-y", "@agentclientprotocol/codex-acp@2.13.0"] },
-  gemini: { label: "Gemini CLI", cmd: ["gemini", "--acp"] },
-  copilot: { label: "GitHub Copilot CLI", cmd: ["copilot", "--acp"] },
-  opencode: { label: "OpenCode", cmd: ["opencode", "acp"] },
-};
-
-/** --agent <name> / WRKR_AGENT, or WRKR_AGENT_CMD for any ACP agent; null when none is asked for. */
-export function agentChoice(name = process.env.WRKR_AGENT) {
-  if (process.env.WRKR_AGENT_CMD) return { id: "custom", label: "your agent", cmd: splitCmd(process.env.WRKR_AGENT_CMD), env: {} };
-  if (!name) return null;
-  const k = KNOWN[name];
-  if (!k) throw new Error(`unknown agent "${name}" (known: ${Object.keys(KNOWN).join(", ")}; or set WRKR_AGENT_CMD to any ACP agent's command)`);
-  return { id: name, label: k.label, cmd: k.cmd, env: k.env ? k.env() : {} };
-}
+export { agentChoice } from "../../review/src/model/agents.js";
 
 export class AgentJudge {
   constructor(choice, { cwd, timeoutMs = 10 * 60 * 1000 } = {}) {

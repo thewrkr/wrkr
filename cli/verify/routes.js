@@ -4,6 +4,7 @@
 // mapped is left to the AI plan, which sees the diff and the app's pages.
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, dirname } from 'node:path';
+import { projectFile } from '../../engine/project.js';
 
 const CODE = /\.(jsx?|tsx?|mjs|cjs|vue|svelte|astro|mdx?|html?)$/;
 const SKIP = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.nuxt', '.svelte-kit', 'coverage', '.wrkr', 'out', '.output', 'vendor']);
@@ -42,6 +43,7 @@ function files(root, max = 4000) {
     for (const n of names) {
       if (SKIP.has(n) || n.startsWith('.')) continue;
       const p = join(d, n);
+      if (!projectFile(root, p)) continue;
       let s;
       try { s = statSync(p); } catch { continue; }
       if (s.isDirectory()) walk(p);

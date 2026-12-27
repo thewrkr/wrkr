@@ -3,7 +3,8 @@
 // and write the reports.
 import { chromium } from 'playwright';
 import { launchOptions, engineBrowser } from '../engine/browser.js';
-import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { writeProject } from '../engine/project.js';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { VERSION as CHECKER_VERSION } from '../engine/check.js';
@@ -165,14 +166,12 @@ export async function scan(opts) {
   const delta = store.delta(findings, cleanPages);
   for (const f of findings) f.delta = delta.status[f.fingerprint];
 
-  mkdirSync(outDir, { recursive: true });
-  const evDir = join(outDir, 'evidence');
-  mkdirSync(evDir, { recursive: true });
+  const write = (file, data) => writeProject(process.cwd(), join(outDir, file), data);
   const shots = {};
   for (const f of findings) {
     if (!f.evidence.shot) { f.evidence.screenshot = null; continue; }
     const file = `evidence/${f.fingerprint}.jpg`;
-    writeFileSync(join(outDir, file), f.evidence.shot);
+    write(file, f.evidence.shot);
     shots[f.fingerprint] = f.evidence.shot.toString('base64');
     f.evidence.screenshot = file;
     delete f.evidence.shot;
@@ -204,9 +203,9 @@ export async function scan(opts) {
   report.ledger = { seq: entry.seq, hash: entry.hash, prev: entry.prev, findingsDigest: digest, history: store.ledger().map((e) => ({ seq: e.seq, runId: e.runId, date: e.date, findings: e.findings, delta: e.delta, hash: e.hash })), verified: store.verify() };
 
   const written = [];
-  if (formats.includes('json')) { writeFileSync(join(outDir, 'report.json'), JSON.stringify(report, null, 1)); written.push('report.json'); }
-  if (formats.includes('sarif')) { writeFileSync(join(outDir, 'report.sarif'), JSON.stringify(toSarif(report), null, 1)); written.push('report.sarif'); }
-  if (formats.includes('html')) { writeFileSync(join(outDir, 'report.html'), renderHtml(report, shots)); written.push('report.html'); }
+  if (formats.includes('json')) { write('report.json', JSON.stringify(report, null, 1)); written.push('report.json'); }
+  if (formats.includes('sarif')) { write('report.sarif', JSON.stringify(toSarif(report), null, 1)); written.push('report.sarif'); }
+  if (formats.includes('html')) { write('report.html', renderHtml(report, shots)); written.push('report.html'); }
   return { report, written };
 }
 

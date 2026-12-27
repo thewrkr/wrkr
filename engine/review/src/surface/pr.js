@@ -5,6 +5,7 @@
 //     Azure DevOps PR status, Gitea/Forgejo commit status
 //   - on new pushes, only lines changed since the last reviewed commit are reviewed again
 import fs from 'node:fs';
+import { writeProject } from '../../../project.js';
 import { review } from '../core/review.js';
 import { loadConfig } from '../config/config.js';
 import { commentBody, summaryMarkdown, toSarif } from '../report/output.js';
@@ -107,8 +108,8 @@ export async function reviewPullRequest(host, root, cfg, num, { full = false, ar
 
   // 4) files for SARIF upload / the dashboard
   const out = args.out || 'wrkr-review.json';
-  fs.writeFileSync(out, JSON.stringify(r, null, 2));
-  fs.writeFileSync(args.sarif || 'wrkr-review.sarif', JSON.stringify(toSarif(r), null, 2));
+  writeProject(process.cwd(), out, JSON.stringify(r, null, 2));
+  writeProject(process.cwd(), args.sarif || 'wrkr-review.sarif', JSON.stringify(toSarif(r), null, 2));
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `findings=${r.findings.length}\nresult=${out}\ncost_usd=${r.cost.total_usd}\n`);
   if (process.env.WRKR_API_KEY && cfg.upload !== false) { try { const { uploadResult } = await import('../model/cloud.js'); await uploadResult(r, { repo: host.repo, pr: num, host: host.kind }); } catch (e) { console.log(`upload skipped: ${e.message}`); } }
   console.log(r.summary.headline);

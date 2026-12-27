@@ -2,7 +2,7 @@
 // or on each explored route's base states. Writes flows.json and flows.md.
 import { chromium } from 'playwright';
 import { launchOptions } from '../engine/browser.js';
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeProject } from '../engine/project.js';
 import { join } from 'node:path';
 import { runFlows } from '../engine/flows/index.js';
 import { urlState, exploredStates } from '../engine/flows/states.js';
@@ -27,10 +27,9 @@ export async function runFlowsCli({ urls, statesFile, report, outDir, sr: wantSr
     if (!orcaAvailable()) log('flows: Orca image not built; screen-reader persona skipped');
     else sr = await Orca.start({ network: 'loopback' });
   }
-  const dir = join(outDir, 'flows');
-  mkdirSync(dir, { recursive: true });
+  const write = (f, data) => writeProject(process.cwd(), join(outDir, f), data);
   let n = 0;
-  const shots = (label, buf) => { const f = `flows/${String(++n).padStart(4, '0')}.jpg`; writeFileSync(join(outDir, f), buf); return f; };
+  const shots = (label, buf) => { const f = `flows/${String(++n).padStart(4, '0')}.jpg`; write(f, buf); return f; };
   const results = [];
   try {
     for (const s of states) {
@@ -53,8 +52,8 @@ export async function runFlowsCli({ urls, statesFile, report, outDir, sr: wantSr
     await sr?.close();
   }
   const findings = results.flatMap((r) => r.findings);
-  writeFileSync(join(outDir, 'flows.json'), JSON.stringify({ schema: 'wrkr-flows/1', results }, null, 1));
-  writeFileSync(join(outDir, 'flows.md'), results.map((r) => parityTable(r)).join('\n\n'));
+  write('flows.json', JSON.stringify({ schema: 'wrkr-flows/1', results }, null, 1));
+  write('flows.md', results.map((r) => parityTable(r)).join('\n\n'));
   const fails = findings.filter((f) => f.kind === 'fail').length;
   const timedOut = results.filter((r) => r.timedOut);
   if (timedOut.length) console.log(`flows: ${timedOut.length} of ${results.length} ${statesFile || report ? 'states' : 'pages'} timed out after ${pageLimitMs / 1000} s (no flows findings for them): ${timedOut.map((r) => r.where).join(', ')}`);

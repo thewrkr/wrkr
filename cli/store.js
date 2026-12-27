@@ -12,7 +12,8 @@
 //               without check errors (so its absence is a measurement)
 //   unverified  open, not seen, but none of its pages was re-checked cleanly
 //               (page not scanned this run, or a check errored there)
-import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+import { existsSync, appendFileSync } from 'node:fs';
+import { readOwn, writeProject } from '../engine/project.js';
 import { join } from 'node:path';
 import { sha, FINGERPRINT_SCHEME } from './findings.js';
 
@@ -34,7 +35,7 @@ export class Store {
   // current finding claims keep their old key and are classified as before.
   registry(findings = null) {
     if (!existsSync(this.registryFile)) return { schema: 'wrkr-registry/1', fingerprints: FINGERPRINT_SCHEME, findings: {} };
-    const reg = JSON.parse(readFileSync(this.registryFile, 'utf8'));
+    const reg = JSON.parse(readOwn(process.cwd(), this.registryFile));
     if (reg.fingerprints === FINGERPRINT_SCHEME || !findings) return reg;
     for (const f of findings) {
       for (const old of f.legacy ?? []) {
@@ -54,7 +55,7 @@ export class Store {
 
   ledger() {
     if (!existsSync(this.ledgerFile)) return [];
-    return readFileSync(this.ledgerFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    return readOwn(process.cwd(), this.ledgerFile).split('\n').filter(Boolean).map((l) => JSON.parse(l));
   }
 
   // Recompute every hash and link. Returns { ok, entries, problems }.
@@ -94,7 +95,6 @@ export class Store {
 
   // Record the run: registry update and a ledger line.
   commit({ runId, date, tool, target, pages, findings, digest, delta, reportDigest }) {
-    mkdirSync(this.dir, { recursive: true });
     const reg = this.registry(findings);
     for (const f of findings) {
       const r = reg.findings[f.fingerprint] ?? { rule: f.rule, sc: f.sc, kind: f.kind, locator: f.locator, firstSeen: runId, pages: [], history: [] };
@@ -109,7 +109,7 @@ export class Store {
       r.status = 'fixed';
       r.history.push({ run: runId, event: 'fixed' });
     }
-    writeFileSync(this.registryFile, JSON.stringify(reg, null, 1));
+    writeProject(process.cwd(), this.registryFile, JSON.stringify(reg, null, 1));
 
     const entries = this.ledger();
     const body = {
@@ -120,7 +120,7 @@ export class Store {
       prev: entries.at(-1)?.hash ?? GENESIS,
     };
     const entry = { ...body, hash: sha(canonical(body)) };
-    appendFileSync(this.ledgerFile, `${JSON.stringify(entry)}\n`);
+    writeProject(process.cwd(), this.ledgerFile, `${JSON.stringify(entry)}\n`, appendFileSync);
     return entry;
   }
 }

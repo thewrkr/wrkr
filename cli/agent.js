@@ -1,7 +1,8 @@
 // wrkr agent: agent readiness (engine/agent). Separate from `wrkr scan`:
 // the WCAG report is untouched; a scan report can be cited (--report).
 import { resolve, join } from 'node:path';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { ownPlace, writeProject } from '../engine/project.js';
 
 export const AGENT_HELP = `wrkr agent: can AI agents find, read and operate this app? (0-100, A+..F)
 
@@ -37,6 +38,7 @@ export async function agentCommand(rest, opts, { usage }) {
   const { agentReadiness } = await import('../engine/agent/run.js');
   const { renderText } = await import('../engine/agent/report.js');
   const outDir = resolve(opts.out ?? 'wrkr-report');
+  for (const f of ['agent-readiness.json', 'ard.json', 'ard.md', 'explore/states.json']) ownPlace(process.cwd(), join(outDir, f)); // before the work starts
   let statesFile = opts.explored ? resolve(opts.explored) : null;
   const urls = rest;
   for (const u of urls) { try { new URL(u); } catch { usage(`not a URL: ${u}`); } }
@@ -62,23 +64,22 @@ export async function agentCommand(rest, opts, { usage }) {
     console.error(`wrkr: agent readiness failed: ${e.stack ?? e}`);
     process.exit(2);
   }
-  mkdirSync(outDir, { recursive: true });
+  const write = (f, data) => writeProject(process.cwd(), f, data);
   const file = join(outDir, 'agent-readiness.json');
-  writeFileSync(file, JSON.stringify(r, null, 1));
+  write(file, JSON.stringify(r, null, 1));
   console.log(opts.json ? JSON.stringify(r, null, 1) : `${renderText(r, { verbose: !!opts.verbose })}\n\nwritten: ${file}`);
   if (opts.ard) {
     const { ardOf } = await import('../engine/agent/ard.js');
     const { json, markdown } = ardOf(r);
-    writeFileSync(join(outDir, 'ard.json'), JSON.stringify(json, null, 1));
-    writeFileSync(join(outDir, 'ard.md'), markdown);
+    write(join(outDir, 'ard.json'), JSON.stringify(json, null, 1));
+    write(join(outDir, 'ard.md'), markdown);
     (opts.json ? (s) => console.error(s) : (s) => console.log(s))(`agent readiness summary: ${join(outDir, 'ard.md')}, ${join(outDir, 'ard.json')}`);
   }
   if (opts['generate-files']) {
     const { draftFiles } = await import('../engine/agent/generate.js');
     const dir = resolve(opts['generate-files']);
     const { files, notes } = draftFiles(r);
-    mkdirSync(dir, { recursive: true });
-    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    for (const [name, text] of Object.entries(files)) write(join(dir, name), text);
     const say = opts.json ? (s) => console.error(s) : (s) => console.log(s);
     say(`drafts: ${Object.keys(files).map((f) => join(dir, f)).join(', ')}`);
     for (const n of notes) say(`  note: ${n}`);

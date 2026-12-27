@@ -8,29 +8,31 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { addedLines } from '../source/diff.js';
+import { ofProject, projectFile, startArgs, which } from '../../../project.js';
 
 const PY = /\.pyi?$/;
 const JS = /\.(m?[jt]sx?|cjs|cts|mts)$/;
 const NEAR = 2; // a hint may sit up to this many lines from an added line (multi-line statements)
 
-function exe(envName, name) {
+function exe(envName, name, root) {
   if (process.env[envName]) return fs.existsSync(process.env[envName]) ? process.env[envName] : null;
-  const r = spawnSync(process.platform === 'win32' ? 'where' : 'which', [name], { encoding: 'utf8' });
-  return r.status === 0 ? r.stdout.split(/\r?\n/)[0].trim() || null : null;
+  return which(name, process.env, (p) => !ofProject(path.dirname(p), path.basename(p), root));
 }
 
 function runJSON(bin, args, root, timeoutMs) {
-  const r = spawnSync(bin, args, { cwd: root, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 1 << 28, shell: /\.(cmd|bat)$/i.test(bin), windowsHide: true });
+  const r = spawnSync(...startArgs(bin, args, { cwd: root, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 1 << 28 }));
   if (r.error || !r.stdout) return { json: null, ms: 0, error: r.error ? String(r.error.message || r.error) : (r.stderr || '').slice(0, 200) };
   try { return { json: JSON.parse(r.stdout) }; } catch { return { json: null, error: 'not JSON' }; }
 }
 
+const asFile = (f) => `./${f}`; // (a file may be called --config=x.js)
 const rel = (root, f) => path.relative(root, path.resolve(root, f)).split(path.sep).join('/');
 
 /** Security engine findings on the changed files (no dependency lookup, no network). */
 function security(root, paths, timeoutMs) {
-  const bin = exe('WRKR_SECURITY_BIN', 'wrkr-security');
+  const bin = exe('WRKR_SECURITY_BIN', 'wrkr-security', root);
   if (!bin || !paths.length) return [];
   const { json } = runJSON(bin, ['--json', '--offline', '--no-deps', '--no-secrets', '--path', '.', '--files', paths.join(',')], root, timeoutMs);
   return (json?.findings || []).map((f) => ({
@@ -41,19 +43,20 @@ function security(root, paths, timeoutMs) {
 
 /** ruff with correctness rules only (pyflakes, bugbear, syntax and pylint errors); the repo's style config is ignored. */
 function ruff(root, paths, timeoutMs) {
-  const bin = exe('WRKR_RUFF', 'ruff');
+  const bin = exe('WRKR_RUFF', 'ruff', root);
   const py = paths.filter((p) => PY.test(p));
   if (!bin || !py.length) return [];
-  const { json } = runJSON(bin, ['check', '--isolated', '--no-cache', '--exit-zero', '--output-format', 'json', '--select', 'F,B,E9,PLE', ...py], root, timeoutMs);
+  const { json } = runJSON(bin, ['check', '--isolated', '--no-cache', '--exit-zero', '--output-format', 'json', '--select', 'F,B,E9,PLE', ...py.map(asFile)], root, timeoutMs);
   return (json || []).map((x) => ({ source: 'ruff', rule: x.code || 'ruff', file: rel(root, x.filename), line: x.location?.row || 0, message: x.message }));
 }
 
-/** oxlint's correctness category (its default) on changed JS/TS files. */
+/** oxlint's correctness category (its default) on changed JS/TS files, with our empty config: the repo's own can name plugins, which are programs. */
+const OWN_CONFIG = fileURLToPath(new URL('./oxlint.json', import.meta.url));
 function oxlint(root, paths, timeoutMs) {
-  const bin = exe('WRKR_OXLINT', 'oxlint');
+  const bin = exe('WRKR_OXLINT', 'oxlint', root);
   const js = paths.filter((p) => JS.test(p));
   if (!bin || !js.length) return [];
-  const { json } = runJSON(bin, ['--format', 'json', ...js], root, timeoutMs);
+  const { json } = runJSON(bin, ['--config', OWN_CONFIG, '--format', 'json', ...js.map(asFile)], root, timeoutMs);
   const list = Array.isArray(json) ? json : json?.diagnostics || [];
   return list.map((d) => ({
     source: 'oxlint', rule: d.code || 'oxlint', file: rel(root, d.filename || ''),
@@ -68,7 +71,7 @@ function oxlint(root, paths, timeoutMs) {
 export function collectHints({ root, files, cfg = {} }) {
   const t0 = Date.now();
   const timeoutMs = cfg.hintTimeoutMs || 90000;
-  const paths = files.filter((f) => f.status !== 'deleted').map((f) => f.path).filter((p) => fs.existsSync(path.join(root, p)));
+  const paths = files.filter((f) => f.status !== 'deleted').map((f) => f.path).filter((p) => projectFile(root, p));
   const off = new Set([].concat(cfg.hintsOff || []));
   const raw = [
     ...(off.has('security') ? [] : security(root, paths, timeoutMs)),

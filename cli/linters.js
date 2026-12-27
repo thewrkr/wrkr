@@ -1,13 +1,15 @@
 // Linters the project already has, folded into the review: ESLint (the project's own, with its own
 // config), Ruff, Hadolint and Gitleaks (when installed). Nothing is installed or configured for you;
-// a linter that isn't there is listed as not run. Only the changed files are linted and only
-// problems on changed lines are kept (what the change added, not old debt). A problem on a line the
-// review already speaks about is dropped (the review's words win), and the same problem reported by
-// two tools is kept once.
+// a linter that isn't there is listed as not run. So is one the project brings itself (its ESLint, whose
+// config is code too; a Ruff in its .venv), until you said yes for this project (`wrkr trust`). Only the
+// changed files are linted and only problems on changed lines are kept (what the change added, not old
+// debt). A problem on a line the review already speaks about is dropped (the review's words win), and
+// the same problem reported by two tools is kept once.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { ofProject, projectFile, startArgs, trusted, which } from '../engine/project.js';
 
 const TIMEOUT = 90_000;
 const git = (cwd, args) => { const r = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, maxBuffer: 128 * 1024 * 1024 }); return r.status === 0 ? r.stdout : ''; };
@@ -22,34 +24,32 @@ export function addedLines(root, base) {
     const h = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))?/.exec(l);
     if (h && file) { const start = Number(h[1]), n = h[2] === undefined ? 1 : Number(h[2]); for (let i = 0; i < n; i++) map.get(file).add(start + i); }
   }
-  // Untracked files: every line is new.
-  for (const p of git(root, ['ls-files', '--others', '--exclude-standard']).split('\n').filter((x) => x && !x.startsWith('.wrkr/'))) map.set(p, 'all');
   return { lines: map, mergeBase: mb };
 }
 
-const onPath = (name) => {
-  const r = spawnSync(process.platform === 'win32' ? 'where' : 'which', [name], { encoding: 'utf8', windowsHide: true });
-  return r.status === 0 ? r.stdout.split(/\r?\n/)[0].trim() : null;
-};
 const ESLINT_CONFIG = /^(eslint\.config\.(js|mjs|cjs|ts|mts|cts)|\.eslintrc(\.(js|cjs|json|ya?ml))?)$/;
 
-/** Which linters are here: { eslint, ruff, hadolint, gitleaks } → { cmd, pre } or null. */
+/** Which linters are here: { eslint, ruff, hadolint, gitleaks } → { cmd }, { theirs } (the project's own, not started without a yes) or null. */
 export function findLinters(root) {
   const local = (n) => { for (const p of [join(root, 'node_modules', '.bin', process.platform === 'win32' ? `${n}.cmd` : n), join(root, '.venv', 'bin', n), join(root, '.venv', 'Scripts', `${n}.exe`)]) if (existsSync(p)) return p; return null; };
   let hasEslintConfig = false;
   try { hasEslintConfig = readdirSync(root).some((f) => ESLINT_CONFIG.test(f)); } catch { /* none */ }
-  const bin = (p) => (p ? { cmd: p, pre: [] } : null);
+  const mine = (n) => which(n, process.env, (p) => !ofProject(dirname(p), basename(p), root));
+  let yes;
+  const pick = (theirs, own) => {
+    if (theirs && (yes ??= trusted(root))) return { cmd: theirs };
+    return own ? { cmd: own } : theirs ? { theirs } : null;
+  };
   return {
-    eslint: hasEslintConfig ? bin(local('eslint')) : null,
-    ruff: bin(local('ruff') ?? onPath('ruff')),
-    hadolint: bin(onPath('hadolint')),
-    gitleaks: bin(onPath('gitleaks')),
+    eslint: hasEslintConfig ? pick(local('eslint'), null) : null,
+    ruff: pick(local('ruff'), mine('ruff')),
+    hadolint: pick(null, mine('hadolint')),
+    gitleaks: pick(null, mine('gitleaks')),
   };
 }
 
 const run = (b, args, cwd) => {
-  const shell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(b.cmd);
-  const r = spawnSync(b.cmd, [...b.pre, ...args], { cwd, encoding: 'utf8', windowsHide: true, timeout: TIMEOUT, maxBuffer: 64 * 1024 * 1024, shell });
+  const r = spawnSync(...startArgs(b.cmd, [...(b.pre ?? []), ...args], { cwd, encoding: 'utf8', timeout: TIMEOUT, maxBuffer: 64 * 1024 * 1024 }));
   return { out: r.stdout ?? '', err: r.stderr ?? '', code: r.status, timedOut: r.error?.code === 'ETIMEDOUT' };
 };
 const parse = (s) => { try { return JSON.parse(s || 'null'); } catch { return null; } };
@@ -81,19 +81,20 @@ const TOOLS = {
 
 /**
  * Run the linters on a change and fold their problems into review findings.
- * { findings: [review-shaped], ran: [{ tool, files, problems, kept }], skipped: [{ tool, why }] }
+ * { findings: [review-shaped], ran: [{ tool, files, problems, kept }], skipped: [{ tool, why, needsYes? }] }
  * review: the review's findings (for dropping repeats). bins: from findLinters (tests pass fakes).
  */
 export function lintChange(root, { base = null, review = [], bins = findLinters(root) } = {}) {
   const { lines, mergeBase } = addedLines(root, base);
-  const changed = [...lines.keys()].filter((f) => existsSync(join(root, f)));
-  const onChanged = (f) => { const s = lines.get(f.file); return s === 'all' || (s instanceof Set && s.has(f.line)); };
+  const changed = [...lines.keys()].filter((f) => projectFile(root, f));
+  const onChanged = (f) => { const s = lines.get(f.file); return !!s && s.has(f.line); };
   const ran = [], skipped = [], raw = [];
   for (const [tool, t] of Object.entries(TOOLS)) {
-    const files = t.files(changed);
+    const files = t.files(changed).map((f) => `./${f}`); // (a file may be called --config=x.js)
     if (!files.length) continue;
     const b = bins[tool];
     if (!b) { skipped.push({ tool, why: tool === 'eslint' ? 'no ESLint config with eslint installed in the project' : `${tool} is not installed` }); continue; }
+    if (b.theirs) { skipped.push({ tool, needsYes: true, why: "this project's own program; it runs after the user's yes to this project, `wrkr trust`" }); continue; }
     const r = run(b, t.args(files, mergeBase), root);
     const j = parse(r.out);
     if (r.timedOut || (j === null && r.out.trim())) { skipped.push({ tool, why: r.timedOut ? `took over ${TIMEOUT / 1000} s` : `its output was not JSON: ${(r.err || r.out).trim().slice(0, 160)}` }); continue; }

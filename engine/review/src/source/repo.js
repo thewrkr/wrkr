@@ -2,13 +2,13 @@
 // and answers graph questions lazily (who calls X, where is X defined).
 // Lazy + content-addressed means it scales to repos the size of Sentry or Grafana
 // without an upfront index, and a second run on the same repo is nearly free.
-import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { git, showFile, blobIds, grepWord, grepMany, revParse } from './git.js';
 import { langOf, pathspecsFor, isGenerated } from './lang.js';
 import { SymbolCache, enclosing } from './symbols.js';
+import { filesForAI } from '../../../project.js';
 
 export class Repo {
   constructor({ root, base, head, cacheDir }) {
@@ -20,6 +20,7 @@ export class Repo {
     const dirty = head === 'WORKTREE' ? true : false;
     this.headOnDisk = head === 'WORKTREE' || (headCommit === head && !dirty && isClean(root));
     this.cache = new SymbolCache(cacheDir || defaultCacheDir(root));
+    this.forAI = filesForAI(root); // what is read here goes to the AI, and the AI may name the file
     this.files = new Map();
     this.grepCache = new Map();
     this.blobs = { base: new Map(), head: new Map() };
@@ -30,7 +31,7 @@ export class Repo {
     if (this.files.has(k)) return this.files.get(k);
     let src = null;
     if (side === 'head' && this.headOnDisk) {
-      try { src = fs.readFileSync(path.join(this.root, file), 'utf8'); } catch { src = null; }
+      try { src = this.forAI.read(file); } catch { src = null; }
     } else {
       src = showFile(this.root, side === 'head' ? this.head : this.base, file);
     }
@@ -39,6 +40,9 @@ export class Repo {
     this.files.set(k, src);
     return src;
   }
+
+  /** What to say of a file the AI named that git does not have yet, or ''. */
+  isNew(file) { return this.headOnDisk ? this.forAI.isNew(file) : ''; }
 
   blobId(file, side) {
     const m = this.blobs[side];

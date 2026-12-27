@@ -4,17 +4,17 @@
 // the org requires it), the new run is uploaded on its own (auto-sync).
 // What goes up: the envelope (findings, snippets of at most 5 lines, the AI that ran it, cost).
 // Never whole files, never the raw tool output (.wrkr/raw stays here).
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readOwn, writeProject } from '../engine/project.js';
 import { join } from 'node:path';
 import { listRuns } from './runs.js';
 
 const syncedFile = (root) => join(root, '.wrkr', 'synced.json');
-export function readSynced(root) { try { return JSON.parse(readFileSync(syncedFile(root), 'utf8')); } catch { return {}; } }
+export function readSynced(root) { try { return JSON.parse(readOwn(root, syncedFile(root))); } catch { return {}; } }
 function markSynced(root, id, rec) {
   const all = readSynced(root);
   all[id] = rec;
-  mkdirSync(join(root, '.wrkr'), { recursive: true });
-  writeFileSync(syncedFile(root), JSON.stringify(all, null, 1));
+  writeProject(root, syncedFile(root), JSON.stringify(all, null, 1));
 }
 
 export async function uploadRun(cloud, run) {

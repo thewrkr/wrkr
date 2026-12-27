@@ -8,6 +8,7 @@ import { readFileSync, writeFileSync, mkdirSync, rmSync, chmodSync } from 'node:
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { configDir } from './ai/settings.js';
+import { which } from '../engine/project.js';
 
 export const DEFAULT_API = 'https://api.thewrkr.com';
 const SERVICE = 'thewrkr';
@@ -55,7 +56,7 @@ function storeFor(env) {
   if (env.WRKR_TOKEN_STORE) return env.WRKR_TOKEN_STORE;
   if (process.platform === 'darwin') return 'keychain';
   if (process.platform === 'win32') return 'dpapi';
-  return sh('which', ['secret-tool']).ok ? 'secret-service' : 'file';
+  return which('secret-tool') ? 'secret-service' : 'file';
 }
 
 export function readCredentials(env = process.env) {

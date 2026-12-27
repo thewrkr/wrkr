@@ -11,6 +11,8 @@ is done; where the other side does not exist yet, this says what it must do.
 
 ## Tools
 
+`path`, `app` and `report` have to lie in the project the server was started in.
+
 | Tool | Input | Runs | Status |
 |---|---|---|---|
 | `check_accessibility` | `url` or `app` (folder with a built site), `pages`, `where` | in-process: `cli/scan.js` (an `app` folder is served by `fix/prove.js`) | real |
@@ -27,7 +29,7 @@ is done; where the other side does not exist yet, this says what it must do.
 
 Every result is two text blocks: a plain-words summary (counts, the top findings with their ids),
 then the JSON. Errors are `isError: true` with what to do (install a browser, install a binary, set a
-key). Defaults come from `.wrkr.yml` (`url`, `app`, `pages`, `mode`, `review_bin`, `security_bin`).
+key). Defaults come from `.wrkr.yml` (`url`, `app`, `pages`, `mode`).
 
 **Resources:** `wrkr://runs/latest` (the latest run of each check, `wrkr.report/v1`, from
 `.wrkr/runs/`), `wrkr://config` (the effective `.wrkr.yml` with defaults and any problems in it), and
@@ -47,13 +49,10 @@ run here. `cloud` without a key is an error that says how to set one. `verify_ch
 
 ## The review and security binaries (contract)
 
-Lookup, per area (`review`, `security`): `WRKR_<AREA>_BIN`, then `<area>_bin` in `.wrkr.yml`, then
-`wrkr-<area>` on `PATH` (with `PATHEXT` on Windows). A path whose file name is `wrkr` / `wrkr.exe`
+Lookup, per area (`review`, `security`): `WRKR_<AREA>_BIN`, then the package that is installed with the wrkr, run on
+the same Node, then `wrkr-<area>` on `PATH` (with `PATHEXT` on Windows), without the folders that belong to the project. A path whose file name is `wrkr` / `wrkr.exe`
 is called with the area as its first argument (`wrkr review --json ...`). No shell is involved.
-For `review` only, when nothing is found: the npm package `@thewrkr/review` resolved from the wrkr's
-own install (`npm i -g @thewrkr/review`, or a dependency next to it), run as
-`node <package>/bin/wrkr-review.js --json ...` on the same Node. Its source and docs:
-the `@thewrkr/review` package (it emits this contract, `schema: "wrkr-review/1"`).
+Both packages lie in `engine/review` and `engine/security` of the installed `thewrkr`.
 
 ### Invocation
 
@@ -177,4 +176,4 @@ opened with it.
   `thewrkr/wrkr@v1` action on pull requests and pushes to the default branch; files that exist are
   kept unless `--force`).
 - `WRKR_*` settings (`WRKR_API_KEY`, `WRKR_API_URL`, `WRKR_MODE`, `WRKR_REVIEW_BIN`,
-  `WRKR_SECURITY_BIN`) are read from the project's `.env` like `WRKR_*`; see `.env.example`.
+  `WRKR_SECURITY_BIN`) are read from the project's `.env` when git does not have that file; see `.env.example`.

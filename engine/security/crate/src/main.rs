@@ -158,7 +158,13 @@ fn run_scan(a: ScanArgs) -> i32 {
         eprintln!("wrkr-security: no such folder: {}", root.display());
         return 2;
     }
-    let cfg = config::load(&root);
+    let cfg = match config::load(&root) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("wrkr-security: {e}");
+            return 2;
+        }
+    };
     let mut o = Options::new(root.clone());
     let mut target = Target { head: git_head(&root), ..Default::default() };
     match pick_diff(&a, &root) {
@@ -240,8 +246,17 @@ fn run_sbom(root: PathBuf, format: &str, output: Option<PathBuf>, offline: bool)
         return 2;
     }
     let root = root.canonicalize().unwrap_or(root);
-    let cfg = config::load(&root);
+    let cfg = match config::load(&root) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("wrkr-security: {e}");
+            return 2;
+        }
+    };
     let mut files = wrkr_security::list_files(&root);
+    if let Some(n) = wrkr_security::new_files(&root) {
+        eprintln!("wrkr-security: {n}");
+    }
     files.retain(|p| {
         let r = p.strip_prefix(&root).unwrap_or(p).to_string_lossy().replace('\\', "/");
         !cfg.ignore.iter().any(|i| r.starts_with(i.trim_start_matches("./")) || wrkr_security::glob_match(i, &r))

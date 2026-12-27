@@ -17,7 +17,7 @@ fn run() -> Report {
         std::env::set_var("WRKR_OSV_DIR", fixture().join("osv"));
         std::env::set_var("WRKR_DEPSDEV_DIR", fixture().join("depsdev"));
     }
-    let cfg = config::load(&root);
+    let cfg = config::load(&root).unwrap();
     let mut o = Options::new(root);
     o.code = false;
     o.secrets = false;
@@ -70,7 +70,7 @@ fn offline_still_checks_licences_and_names() {
     unsafe {
         std::env::set_var("WRKR_DEPSDEV_DIR", fixture().join("depsdev"));
     }
-    let cfg = config::load(&root);
+    let cfg = config::load(&root).unwrap();
     let mut o = Options::new(root);
     o.code = false;
     o.secrets = false;

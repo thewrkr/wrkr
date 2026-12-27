@@ -26,6 +26,7 @@ function graphMcpServer(root, base, head, langs, budget) {
 import { verifyFindings } from '../check/verify.js';
 import { isGenerated, isCode, isTest } from '../source/lang.js';
 import { matchesAny } from '../config/config.js';
+import { trusted } from '../../../project.js';
 
 export const SCHEMA_VERSION = 'wrkr-review/1';
 export const VERSION = '0.1.0';
@@ -69,6 +70,8 @@ export async function review(opts) {
   const units = [];
   const llm = opts.noLlm ? false : hasAI();
   if (llm && agentMode()) setAgentCwd(root);
+  // .wrkr.yml may ask to run repro tests: that builds and runs the project (in a container), so it takes the user's yes.
+  const runRepros = !!(opts.verify || (cfg.verify && trusted(root)));
   let packs = [];
   let hintStats = null;
   let learnedOut = 0;
@@ -103,7 +106,7 @@ export async function review(opts) {
       hintStats = { sources: h.sources, raw: h.raw, kept: h.hints.length, ms: h.ms };
       lap('hints');
     }
-    const doVerify = !!(opts.verify || cfg.verify);
+    const doVerify = runRepros;
     const schema = findingsSchema(doVerify);
     if (llm) {
       const results = await pool(units.map((u, i) => async () => {
@@ -180,8 +183,8 @@ export async function review(opts) {
   }
 
   // ---- optional: verify by running repro tests
-  let verification = null;
-  if ((opts.verify || cfg.verify) && findings.some((x) => x.repro)) {
+  let verification = cfg.verify && !runRepros ? { ran: 0, note: '`verify` in .wrkr.yml runs this project in a container; it does after the user\'s yes to this project, `wrkr trust`' } : null;
+  if (runRepros && findings.some((x) => x.repro)) {
     verification = await verifyFindings(root, findings, cfg, { base, head: headSha, log: opts.log || (() => {}) });
     for (let i = findings.length - 1; i >= 0; i--) if (findings[i].drop) findings.splice(i, 1);
   }

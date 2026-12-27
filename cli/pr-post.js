@@ -2,7 +2,8 @@
 // (GitHub, GitLab, Bitbucket Cloud/Data Center, Azure DevOps, Gitea, Forgejo): one summary comment,
 // updated in place on every run, and a pass/fail status named "wrkr accessibility".
 // The host, repository, PR and token come from the CI variables or the origin remote (cli/githost).
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readOwn } from '../engine/project.js';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHost, detectHost, describeHost } from './githost/index.js';
@@ -70,7 +71,7 @@ export async function postToPr(opts = {}, deps = {}) {
   const env = deps.env ?? process.env;
   const log = deps.log ?? ((m) => console.log(m));
   const dir = resolve(opts.dir ?? 'wrkr-report');
-  const report = JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8'));
+  const report = JSON.parse(readOwn(process.cwd(), join(dir, 'report.json')));
   const failOn = opts.failOn ?? 'fail', newOnly = !!opts.newOnly;
   let host = deps.host, number = opts.pr ? Number(opts.pr) : null;
   if (!host) {
@@ -83,7 +84,7 @@ export async function postToPr(opts = {}, deps = {}) {
   }
   const fixDir = opts.fixes ? resolve(opts.fixes) : null;
   let fixes = '';
-  if (fixDir) for (const f of ['comment.md', 'FIXES.md']) if (existsSync(join(fixDir, f))) { fixes = readFileSync(join(fixDir, f), 'utf8'); break; }
+  if (fixDir) for (const f of ['comment.md', 'FIXES.md']) if (existsSync(join(fixDir, f))) { fixes = readOwn(process.cwd(), join(fixDir, f)); break; }
 
   const pr = await host.getPr(number);
   const md = prSummary(report, { html: host.flavor.html, fixes, runUrl: runUrl(env), failOn, newOnly, state: { v: 1, sha: pr.headSha } });

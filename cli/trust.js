@@ -1,8 +1,9 @@
 // What the wrkr says about itself has to be true: which base branch, whether the Cloud is open, what is
 // ready to run, and (with no AI) the few checks that need none. Small, pure where it can be.
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeProject } from '../engine/project.js';
 
 export const SITE = 'https://thewrkr.com';
 
@@ -22,9 +23,8 @@ export function baseRef(cwd) {
 export function changedFiles(cwd, base) {
   const a = base ? git(cwd, ['diff', '--name-only', `${base}...`]) : { status: 1, stdout: '' };
   const b = git(cwd, ['diff', '--name-only', 'HEAD']);
-  const c = git(cwd, ['ls-files', '--others', '--exclude-standard']);
   if (a.status !== 0 && b.status !== 0) return null;
-  return [...new Set([a.stdout, b.stdout, c.stdout].flatMap((s) => (s ?? '').split('\n')).filter(Boolean))].filter((f) => !f.startsWith('.wrkr/'));
+  return [...new Set([a.stdout, b.stdout].flatMap((s) => (s ?? '').split('\n')).filter(Boolean))].filter((f) => !f.startsWith('.wrkr/'));
 }
 
 /** 'waitlist' (the default) or 'open': what the wrkr Cloud lets a stranger do today. WRKR_CLOUD=open flips every message at once. */
@@ -60,15 +60,6 @@ export function quickFindings(cwd, base) {
   const lines = [];
   const d = git(cwd, ['diff', '--unified=0', '--no-color', base ?? 'HEAD']);
   if (d.status === 0) lines.push(...addedLines(d.stdout));
-  const u = git(cwd, ['ls-files', '--others', '--exclude-standard']);
-  for (const f of (u.stdout ?? '').split('\n').filter(Boolean)) {
-    if (SKIP.test(f)) continue;
-    try {
-      const p = join(cwd, f);
-      if (!existsSync(p) || statSync(p).size > 400_000) continue;
-      readFileSync(p, 'utf8').split('\n').forEach((text, i) => lines.push({ file: f, line: i + 1, text }));
-    } catch { /* unreadable */ }
-  }
   const found = [];
   const seen = new Set();
   for (const { file, line, text } of lines) {
@@ -101,10 +92,8 @@ export const readinessLines = (rows) => rows.map((r) => `  ${r.check.padEnd(16)}
 /** .wrkr/ is local state (runs, raw reports); only the learnings are committed. Written on init and on the first run. */
 export function ensureWrkrIgnore(root) {
   try {
-    const dir = join(root, '.wrkr');
-    const f = join(dir, '.gitignore');
+    const f = join(root, '.wrkr', '.gitignore');
     if (existsSync(f)) return;
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(f, '# local wrkr state; the learnings are shared with your team and CI\n*\n!.gitignore\n!learnings.json\n');
+    writeProject(root, f, '# local wrkr state; the learnings are shared with your team and CI\n*\n!.gitignore\n!learnings.json\n');
   } catch { /* read-only checkout: nothing to keep out of git */ }
 }

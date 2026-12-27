@@ -7,7 +7,7 @@
 //   5. write fixes.patch (proven only), suggestions.patch (never applied),
 //      fixes.json and FIXES.md (the pull-request body)
 import '../engine/env.js'; // .env, then .env.local
-import { mkdirSync, cpSync, existsSync, writeFileSync, rmSync, copyFileSync, readFileSync } from 'node:fs';
+import { mkdirSync, cpSync, existsSync, rmSync, copyFileSync, readFileSync } from 'node:fs';
 import { join, resolve, dirname, relative } from 'node:path';
 import { explored } from '../cli/states.js';
 import { execFileSync } from 'node:child_process';
@@ -15,6 +15,7 @@ import { chromium } from 'playwright';
 import { launchOptions, engineBrowser } from '../engine/browser.js';
 import { plan } from './plan.js';
 import { OUTPUT_MARK } from './source.js';
+import { newFiles, ownPlace, readOwn, writeProject } from '../engine/project.js';
 import { copyRepo, sourceHash, buildCommand, buildCopy, measure, probeFindings, evaluate, applyEdits, serve, serveDir, openKey } from './prove.js';
 import { Agent } from './agent/index.js';
 import { MODELS } from './agent/prompts.js';
@@ -36,9 +37,15 @@ export async function runFix(opts) {
   const repo = resolve(repoIn);
   const out = resolve(outIn);
   const work = join(out, 'work');
+  // Before anything is made or removed: no result goes through a link.
+  for (const f of ['work', 'reports/before', OUTPUT_MARK, 'fixes.patch', 'suggestions.patch', 'fixes.json', 'FIXES.md', 'evidence', 'tests', 'visual', 'ledger.json']) ownPlace(process.cwd(), join(out, f));
+  if (opts.agent && !opts.agent.memoryFile) ownPlace(repo, '.wrkr/fix-memory.json');
+  const unseen = newFiles(repo);
+  if (unseen) log(unseen);
+  const keep = (file, data) => writeProject(process.cwd(), file, data);
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
-  writeFileSync(join(out, OUTPUT_MARK), 'wrkr fix output: not source (wrkr skips this directory when reading the repository)\n');
+  keep(join(out, OUTPUT_MARK), 'wrkr fix output: not source (wrkr skips this directory when reading the repository)\n');
   afterEvidence.clear();
   // An exploration of the app (engine/state/explore.js states.json): its kept states are measured and proven too.
   const states = typeof opts.states === 'string' ? JSON.parse(readFileSync(opts.states, 'utf8')) : opts.states ?? null;
@@ -52,7 +59,8 @@ export async function runFix(opts) {
     if (label !== 'before' && opts.deadline && Date.now() > opts.deadline) throw new PastDeadline();
     const t1 = Date.now();
     const dir = join(work, label);
-    copyRepo(repo, dir);
+    const left = copyRepo(repo, dir, build);
+    if (label === 'before' && left.length) log(`not in the copy, because git does not have ${left.length > 1 ? `them: ${left[0]} and ${left.length - 1} more` : `it: ${left[0]}`}`);
     if (edits) applyEdits(edits, dir, { join });
     const storeDir = join(work, `${label}-store`);
     if (label !== 'before') cpSync(join(work, 'before-store'), storeDir, { recursive: true });
@@ -89,8 +97,8 @@ export async function runFix(opts) {
     const prior = resolve(opts.reuseBefore);
     const why = (() => {
       if (!existsSync(join(prior, 'reports', 'before', 'report.json')) || !existsSync(join(prior, 'work', 'before'))) return 'no measurement kept there';
-      if (sourceHash(join(prior, 'work', 'before')) !== sourceHash(repo)) return 'the repository changed since';
-      const was = JSON.parse(readFileSync(join(prior, 'reports', 'before', 'report.json'), 'utf8'));
+      if (sourceHash(join(prior, 'work', 'before')) !== sourceHash(repo, build)) return 'the repository changed since';
+      const was = JSON.parse(readOwn(process.cwd(), join(prior, 'reports', 'before', 'report.json')));
       const ids = (xs) => [...new Set(xs)].sort().join(',');
       const then = ids(was.pages.map((p) => p.state?.id).filter((id) => id && id !== 'initial'));
       const now = states ? ids(explored(states).all.map((s) => s.id)) : '';
@@ -103,15 +111,15 @@ export async function runFix(opts) {
     } else {
       // The copy as measured then: this repository's files, its build output from then, its delta store.
       const wb = join(work, 'before');
-      copyRepo(repo, wb);
+      copyRepo(repo, wb, build);
       const built = serveDir(join(prior, 'work', 'before'), opts.serve);
       if (built !== join(prior, 'work', 'before')) cpSync(built, join(wb, relative(join(prior, 'work', 'before'), built)), { recursive: true });
       cpSync(join(prior, 'work', 'before-store'), join(work, 'before-store'), { recursive: true });
       rmSync(join(out, 'reports', 'before'), { recursive: true, force: true });
       cpSync(join(prior, 'reports', 'before'), join(out, 'reports', 'before'), { recursive: true });
-      before = JSON.parse(readFileSync(join(out, 'reports', 'before', 'report.json'), 'utf8'));
+      before = JSON.parse(readOwn(process.cwd(), join(out, 'reports', 'before', 'report.json')));
       runs.push({ label: 'before', pages: before.pages.length, clean: before.pages.filter((p) => p.status === 'ok' && !p.checkErrors.length).length, findings: before.findings.length, reused: prior });
-      Object.assign(baseline, { reused: true, from: prior, date: before.run?.date ?? null, sourceHash: sourceHash(repo) });
+      Object.assign(baseline, { reused: true, from: prior, date: before.run?.date ?? null, sourceHash: sourceHash(repo, build) });
       log(`baseline: reused from ${prior} (${before.run?.date ?? 'date unknown'}): same files, same ${before.pages.filter((p) => p.state?.id !== 'initial').length} explored states`);
     }
   }
@@ -120,7 +128,7 @@ export async function runFix(opts) {
   if (!basePaths.length) throw new Error('no page of the baseline could be checked, so nothing can be proven');
   log(`baseline: ${before.findings.length} findings on ${basePaths.length} pages`);
   {
-    const server = await serve(serveDir(join(work, 'before'), opts.serve));
+    const server = await serve(serveDir(join(work, 'before'), opts.serve), true);
     try {
       probes = await probeFindings(before, before.findings, { serverUrl: server.url, states });
     } finally { server.close(); }
@@ -138,7 +146,7 @@ export async function runFix(opts) {
       memory: a.memory === false ? null : new FixMemory(a.memoryFile ?? join(repo, '.wrkr', 'fix-memory.json')),
       models: { ...MODELS, ...a.models }, batch: !!a.batch, estimateOnly: !!a.estimateOnly, log,
     });
-    const server = await serve(serveDir(join(work, 'before'), opts.serve));
+    const server = await serve(serveDir(join(work, 'before'), opts.serve), true);
     try { fixes = await agent.propose({ report: before, ctx, fixes: detFixes, serverUrl: server.url, reportDir: join(out, 'reports', 'before'), states }); } finally { server.close(); }
     // Estimate only: the grouped tasks and their context packs, priced; no model call, no proof.
     if (a.estimateOnly) {
@@ -217,7 +225,7 @@ export async function runFix(opts) {
   // Every capture is kept in <out>/visual/ (with the fixed elements' boxes), for re-scoring by hand.
   let shotN = 0;
   const shootBuild = async (label, units) => {
-    const server = await serve(serveDir(join(work, label), opts.serve));
+    const server = await serve(serveDir(join(work, label), opts.serve), true);
     let shots;
     try { shots = await shoot(server.url, proofPaths, before.run.viewport, excerptsOn(units), { states }); } finally { server.close(); }
     const dir = join(out, 'visual');
@@ -225,8 +233,8 @@ export async function runFix(opts) {
     const tag = `${label}${label === 'before' ? `-${++shotN}` : ''}`;
     for (const [page, s] of Object.entries(shots)) {
       const slug = page.replace(/[^\w]+/g, '_').replace(/^_|_$/g, '') || 'root';
-      writeFileSync(join(dir, `${tag}-${slug}.png`), PNG.sync.write(s.png));
-      writeFileSync(join(dir, `${tag}-${slug}.boxes.json`), JSON.stringify(s.boxes));
+      keep(join(dir, `${tag}-${slug}.png`), PNG.sync.write(s.png));
+      keep(join(dir, `${tag}-${slug}.boxes.json`), JSON.stringify(s.boxes));
     }
     return shots;
   };
@@ -241,7 +249,7 @@ export async function runFix(opts) {
         log(`  ${label}: the repository's tests fail; testing each unit alone`);
         for (const [i, u] of units.entries()) {
           const dir = join(work, `${label}-test-${i + 1}`);
-          copyRepo(repo, dir);
+          copyRepo(repo, dir, build);
           applyEdits(u.edits, dir, { join });
           const r = testRun(dir, [u], `${label}-test-${i + 1}`);
           tests.runs.push({ label: `${label}-test-${i + 1}`, ok: r.ok, seconds: r.seconds, ...ran(r), newFailures: broke(r) });
@@ -267,7 +275,7 @@ export async function runFix(opts) {
         log(`  ${label}: pixels changed outside the fixed elements on ${bad.map((b) => b.page).join(', ')}; checking each model/memory unit alone`);
         for (const [i, u] of vu.entries()) {
           const vl = `${label}-visual-${i + 1}`;
-          copyRepo(repo, join(work, vl));
+          copyRepo(repo, join(work, vl), build);
           applyEdits(u.edits, join(work, vl), { join });
           try { buildCopy(join(work, vl), { build, serveSubdir: opts.serve, log }); } catch (e) { drop.set(u, e.message.slice(0, 300)); continue; }
           const du = visualDiff(beforeShots[0], await shootBuild(vl, [u]), beforeShots[1]);
@@ -498,8 +506,8 @@ export async function runFix(opts) {
   const reviewEdits = accepted.filter((u) => u.fixes.some((fx) => fx.review)).flatMap((u) => u.edits);
   const suggestEdits = [...reviewEdits, ...fixes.filter((f) => f.mode === 'suggest' && f.edits?.length).flatMap((f) => f.edits.map((e) => ({ ...e, fixes: [f.fingerprint] })))];
   const suggestions = diffOf(repo, dedupe(suggestEdits.filter((e) => !overlapsAny(e, provenEdits))), join(work, 'diff-suggest'));
-  writeFileSync(join(out, 'fixes.patch'), patch);
-  writeFileSync(join(out, 'suggestions.patch'), suggestions);
+  keep(join(out, 'fixes.patch'), patch);
+  keep(join(out, 'suggestions.patch'), suggestions);
 
   // Before/after evidence for proven fixes.
   const evidenceDir = join(out, 'evidence');
@@ -508,7 +516,7 @@ export async function runFix(opts) {
   for (const fx of proven) {
     const f = before.findings.find((x) => x.fingerprint === fx.fingerprint);
     const shot = f.evidence.screenshot && join(out, 'reports', 'before', f.evidence.screenshot);
-    if (shot && existsSync(shot)) copyFileSync(shot, join(evidenceDir, `${fx.fingerprint}-before.jpg`));
+    if (shot && existsSync(shot)) copyFileSync(shot, ownPlace(process.cwd(), join(evidenceDir, `${fx.fingerprint}-before.jpg`)));
   }
 
   const records = fixes.map((fx) => {
@@ -577,8 +585,8 @@ export async function runFix(opts) {
     summary.agent.perFixed = { findings: n, cost: n ? s.cost / n : null, price: n ? s.price / n : null };
   }
   const result = { schema: 'wrkr-fix/1', repo, patchRoot: patchRoot(repo), build, pages: basePaths, ...(states && { proofPages: proofPaths }), ...(typeof opts.states === 'string' && { states: resolve(opts.states) }), summary, fixes: records };
-  writeFileSync(join(out, 'fixes.json'), JSON.stringify(result, null, 1));
-  writeFileSync(join(out, 'FIXES.md'), markdown(result, before));
+  keep(join(out, 'fixes.json'), JSON.stringify(result, null, 1));
+  keep(join(out, 'FIXES.md'), markdown(result, before));
   if (apply && provenEdits.length) applyEdits(provenEdits, repo, { join });
   if (!opts.keepWork) rmSync(work, { recursive: true, force: true });
   return result;
@@ -633,7 +641,7 @@ export function patchRoot(repo) {
 // screenshot with the element outlined (best effort: the fix may have
 // changed the attributes it is matched by, which are then ignored).
 async function afterShots(dir, serveSubdir, before, proven, evidenceDir, states) {
-  const server = await serve(serveDir(dir, serveSubdir));
+  const server = await serve(serveDir(dir, serveSubdir), true);
   const browser = await chromium.launch(launchOptions());
   let opened = null;
   try {
@@ -666,7 +674,7 @@ async function afterShots(dir, serveSubdir, before, proven, evidenceDir, states)
         const clip = { x: Math.max(0, found.rect.x - pad), y: Math.max(0, found.rect.y - pad) };
         clip.width = Math.min(vp.width - clip.x, found.rect.width + 2 * pad);
         clip.height = Math.min(vp.height - clip.y, found.rect.height + 2 * pad);
-        if (clip.width > 2 && clip.height > 2) await page.screenshot({ path: join(evidenceDir, `${fx.fingerprint}-after.jpg`), clip, type: 'jpeg', quality: 70 });
+        if (clip.width > 2 && clip.height > 2) await page.screenshot({ path: ownPlace(process.cwd(), join(evidenceDir, `${fx.fingerprint}-after.jpg`)), clip, type: 'jpeg', quality: 70 });
         afterEvidence.set(fx.fingerprint, { excerpt: found.excerpt, size: found.minSize, color: found.color, screenshot: existsSync(join(evidenceDir, `${fx.fingerprint}-after.jpg`)) ? `evidence/${fx.fingerprint}-after.jpg` : null });
       } catch (e) {
         afterEvidence.set(fx.fingerprint, { note: `no after screenshot: ${e.message.split('\n')[0]}` });

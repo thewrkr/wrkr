@@ -9,7 +9,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { PLATFORMS, forHost } from "../scripts/platforms.mjs";
 import { findBinary, validateReport, scan } from "../lib/index.mjs";
 
@@ -178,28 +178,35 @@ test("bad input: a folder that does not exist, or stdin that is not a diff, exit
   assert.match(s.stderr, /not a unified diff/);
 });
 
-// The real install: pack the main package and this platform's package, install both into an empty
-// project, and run `npx thewrkr-security --json --diff -` there. Needs the staged binary and the npm registry
-// (for @anthropic-ai/sdk); WRKR_SKIP_INSTALL_TEST=1 skips it.
+// The real install: pack thewrkr as it ships and this platform's package, install both into an empty project, and run
+// `wrkr check --checks security` and the scanner alone there, on the binary that came with it. (@thewrkr/security alone is not published: its JavaScript ships inside thewrkr.)
+// Needs the staged binary and the npm registry; WRKR_SKIP_INSTALL_TEST=1 skips it.
 const staged = forHost() && fs.existsSync(path.join(PKG, "platforms", forHost().dir, "bin", forHost().exe));
-test("clean install from the packed tarballs: npx thewrkr-security --json --diff - works with no Rust", { skip: (!staged && "this platform's binary is not staged") || (process.env.WRKR_SKIP_INSTALL_TEST && "WRKR_SKIP_INSTALL_TEST") , timeout: 300_000 }, () => {
-  const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  const npx = process.platform === "win32" ? "npx.cmd" : "npx";
-  const sh = process.platform === "win32";
+test("clean install from the packed tarballs: wrkr check --checks security works with no Rust", { skip: (!staged && "this platform's binary is not staged") || (process.env.WRKR_SKIP_INSTALL_TEST && "WRKR_SKIP_INSTALL_TEST") , timeout: 600_000 }, () => {
+  const npm = process.platform === "win32" ? "npm.cmd" : "npm", sh = process.platform === "win32";
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "wrkr-install-"));
-  const pack = (dir) => execFileSync(npm, ["pack", "--silent", "--pack-destination", work], { cwd: dir, encoding: "utf8", shell: sh }).trim().split(/\r?\n/).pop();
-  const mainTgz = pack(PKG);
+  const pack = (dir) => execFileSync(npm, ["pack", "--silent", "--ignore-scripts", "--pack-destination", work], { cwd: dir, encoding: "utf8", shell: sh }).trim().split(/\r?\n/).pop();
+  const mainTgz = pack(path.join(PKG, "..", ".."));
   const platTgz = pack(path.join(PKG, "platforms", forHost().dir));
   const proj = path.join(work, "proj");
   fs.mkdirSync(proj);
   fs.writeFileSync(path.join(proj, "package.json"), '{"name":"probe","version":"1.0.0","private":true}');
-  const env = { ...process.env, WRKR_SECURITY_BIN: "" };
+  const env = { ...process.env, WRKR_CONFIG_DIR: path.join(work, "settings"), PATH: path.dirname(process.execPath) + path.delimiter + process.env.PATH };
   delete env.WRKR_SECURITY_BIN;
   execFileSync(npm, ["install", "--no-audit", "--no-fund", "--loglevel=error", path.join(work, platTgz), path.join(work, mainTgz)], { cwd: proj, stdio: "pipe", env, shell: sh });
+  const at = path.join(proj, "node_modules", "thewrkr"), own = path.join(fs.realpathSync(proj), "node_modules", "@thewrkr", forHost().dir);
+  const found = execFileSync(process.execPath, ["--input-type=module", "-e", `import { findBinary } from ${JSON.stringify(pathToFileURL(path.join(at, "engine", "security", "lib", "binary.mjs")).href)}; process.stdout.write(findBinary().bin)`], { cwd: proj, encoding: "utf8", env });
+  assert.ok(fs.realpathSync(found).startsWith(own + path.sep), `the binary is ${found}`);
   const { dir, diff } = fixtureRepo();
-  const r = spawnSync(npx, ["--no-install", "thewrkr-security", "--json", "--offline", "--path", dir, "--diff", "-"], { cwd: proj, input: diff, encoding: "utf8", env: { ...env, PATH: path.dirname(process.execPath) + path.delimiter + process.env.PATH }, shell: sh });
+  const alone = spawnSync(process.execPath, [path.join(at, "engine", "security", "bin", "thewrkr-security.mjs"), "--json", "--offline", "--path", dir, "--diff", "-"], { cwd: proj, input: diff, encoding: "utf8", env });
+  assert.ok(alone.status === 0 || alone.status === 1, alone.stderr);
+  assert.deepEqual(validateReport(JSON.parse(alone.stdout)), []);
+  assert.ok(JSON.parse(alone.stdout).findings.some((f) => f.file === "config.py"));
+  const r = spawnSync(process.execPath, [path.join(at, "cli", "wrkr.js"), "check", "--checks", "security", "--ai", "none", "--json"], { cwd: dir, encoding: "utf8", env });
   assert.ok(r.status === 0 || r.status === 1, r.stderr);
-  const j = JSON.parse(r.stdout);
+  const { runs } = JSON.parse(r.stdout), j = runs[0];
+  assert.deepEqual(runs.map((x) => x.check), ["security"]);
   assert.deepEqual(validateReport(j), []);
+  assert.equal(j.summary.status, "fail", j.summary.note);
   assert.ok(j.findings.some((f) => f.file === "config.py"));
 });

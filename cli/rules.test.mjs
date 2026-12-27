@@ -2,7 +2,7 @@
 // file the change edits, and that the review tool's prompt carries them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -84,5 +84,7 @@ test('the review tool gets them: its prompt carries the team rules', () => {
     assert.match(out.prompt, /validates its input with zod/);
     assert.match(out.prompt, /No new dependencies without a note/);
     assert.match(out.prompt, /From CLAUDE.md, as on the base branch:\nMoney is integer cents/);
+    cfg.done();
+    assert.ok(!existsSync(cfg.file), 'taken away again');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

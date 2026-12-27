@@ -1,11 +1,11 @@
 // Agent-facing helpers: the context pack for a caller that brings its own
 // model, explaining one finding, and applying a finding's suggested fix.
 import fs from 'node:fs';
-import path from 'node:path';
 import { runReview } from '../surface/cli.js';
 import { REVIEWER_SYSTEM, FINDINGS_SCHEMA, EXPLAIN_SYSTEM } from '../model/prompts.js';
 import { getClient, costOf, hasKey, hasAI, agentMode, agentJSON, setAgentCwd, Ledger, DEFAULT_MODELS } from '../model/llm.js';
 import { repoRoot } from '../source/git.js';
+import { filesForAI, projectFile } from '../../../project.js';
 
 /** Everything a model needs to do the review itself; no AI key needed. */
 export async function contextOnly(args) {
@@ -17,7 +17,7 @@ export async function contextOnly(args) {
     '', 'Answer with JSON matching this schema:', JSON.stringify(FINDINGS_SCHEMA),
   ].join('\n');
   delete r._packs; delete r._overview;
-  return { schema: 'wrkr.context/v1', instructions: REVIEWER_SYSTEM, output_schema: FINDINGS_SCHEMA, prompt, units, static: { findings: r.findings, bloat: r.bloat, blast_radius: r.blast_radius }, base: r.base, head: r.head };
+  return { schema: 'wrkr.context/v1', instructions: REVIEWER_SYSTEM, output_schema: FINDINGS_SCHEMA, prompt, units, static: { findings: r.findings, bloat: r.bloat, blast_radius: r.blast_radius }, base: r.base, head: r.head, ...(r.new_files ? { new_files: r.new_files } : {}) };
 }
 
 function loadResult(file) {
@@ -57,7 +57,8 @@ export function applyFix(resultFile, id, repoArg) {
   if (!f) return { ok: false, message: `finding ${id} not found` };
   if (!f.suggestion) return { ok: false, message: `finding ${id} has no suggested fix` };
   const root = repoArg ? repoRoot(repoArg) : r.repo;
-  const p = path.join(root, f.file);
+  const p = projectFile(root, f.file);
+  if (!p) return { ok: false, message: `${f.file} is not there, or leads out of the project` };
   const lines = fs.readFileSync(p, 'utf8').split('\n');
   const { start_line: s, end_line: e, original, replacement } = f.suggestion;
   const current = lines.slice(s - 1, e).join('\n');
@@ -69,6 +70,6 @@ export function applyFix(resultFile, id, repoArg) {
 
 function readSlice(root, file, s, e) {
   try {
-    return fs.readFileSync(path.join(root, file), 'utf8').split('\n').slice(s - 1, e).map((l, i) => `${String(s + i).padStart(5)} ${l}`).join('\n');
+    return filesForAI(root).read(file).split('\n').slice(s - 1, e).map((l, i) => `${String(s + i).padStart(5)} ${l}`).join('\n');
   } catch { return '(file not readable)'; }
 }

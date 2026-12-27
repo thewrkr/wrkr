@@ -1,6 +1,6 @@
 {
   "name": "@thewrkr/security",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "the wrkr security: real, exploitable issues in your repo or PR, with no key. Prebuilt engine for Linux, macOS and Windows (no Rust needed); optional AI triage with your own Anthropic key or wrkr Cloud.",
   "type": "module",
   "license": "Apache-2.0",
@@ -32,11 +32,11 @@
     "@anthropic-ai/sdk": "^1.19.0"
   },
   "optionalDependencies": {
-    "@thewrkr/security-linux-x64": "1.0.0",
-    "@thewrkr/security-linux-arm64": "1.0.0",
-    "@thewrkr/security-darwin-arm64": "1.0.0",
-    "@thewrkr/security-darwin-x64": "1.0.0",
-    "@thewrkr/security-win32-x64": "1.0.0"
+    "@thewrkr/security-linux-x64": "1.0.1",
+    "@thewrkr/security-linux-arm64": "1.0.1",
+    "@thewrkr/security-darwin-arm64": "1.0.1",
+    "@thewrkr/security-darwin-x64": "1.0.1",
+    "@thewrkr/security-win32-x64": "1.0.1"
   },
   "keywords": [
     "security",

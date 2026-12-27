@@ -7,6 +7,7 @@
 // Each yields { path, text } and says how it got them.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { projectFile } from '../project.js';
 
 const CODE = /\.(m?[jt]sx?|cjs|vue|svelte)$|\.component\.html$/;
 // Not the app: tests, stories, mocks, declarations of other packages, build output.
@@ -19,6 +20,7 @@ export function* repository(dir) {
   const walk = function* (d) {
     for (const name of readdirSync(d)) {
       const p = join(d, name);
+      if (!projectFile(dir, p)) continue;
       const s = statSync(p);
       if (s.isDirectory()) { if (!SKIP_DIR.has(name) && !name.startsWith('.')) yield* walk(p); continue; }
       const rel = relative(dir, p).replace(/\\/g, '/');

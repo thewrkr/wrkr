@@ -19,7 +19,8 @@
 // login and the override), so the state can be opened again with
 // render.js openInWorld (cli/states.js does, to check every state).
 import '../env.js'; // .env, then .env.local
-import { mkdirSync, writeFileSync, readFileSync, existsSync, unlinkSync } from 'node:fs';
+import { ownPlace, readOwn, writeProject } from '../project.js';
+import { mkdirSync, readFileSync, existsSync, unlinkSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -314,6 +315,7 @@ export const throwKinds = (message = '') =>
 
 export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', log = console.log, seedRoutes = [], firstRoutes = [], relearn = false, contract = null } = {}) {
   const started = Date.now();
+  ownPlace(process.cwd(), join(outDir, 'states.json'));
   mkdirSync(outDir, { recursive: true });
   // (The GraphQL operation each endpoint was asked for: what the contract's
   // generated operation types declare it answers.)
@@ -1766,7 +1768,7 @@ export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', 
     const pic = m.screenshot ? m : m.phase && m.phase !== 'settled' ? null : await renderer.render(m.route, m.world, { screenshot: true, budget: false });
     const shot = pic?.screenshot ?? null;
     const shown = pic?.screenshot && !pic.crashed ? pic : m;
-    if (shot) writeFileSync(join(outDir, `${id}.png`), shot);
+    if (shot) writeProject(process.cwd(), join(outDir, `${id}.png`), shot);
     // The whole world the state was rendered in, so it can be opened again
     // (cli/states.js): every body by content hash, shared between states.
     const world = { bodies: Object.fromEntries(Object.keys(m.world.bodies).sort().map((k) => [k, share(m.world.bodies[k])])), storage: m.world.storage ?? null, override: m.world.override ?? null, ...(m.world.serverData && { serverData: m.world.serverData }) };
@@ -2088,7 +2090,7 @@ export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', 
       coveredBlocks: covered.size, blocks: [...covered].sort(), states, landings, bodies, links: Object.fromEntries(routeLinks),
       ...(incremental && { incremental }), ...(stopped && { stopped }), ...(notConverged.length && { notConverged }), ...(converged.length && { coverageStoppedGrowing: converged }), ...(variantRuns.length && { variantRuns }), ...(threwBases.length && { basesThrew: threwBases }), ...(stalls.length && { searchStopped: stalls }), guards: guardsRead,
     };
-    writeFileSync(join(outDir, 'states.json'), JSON.stringify(report, null, 2));
+    writeProject(process.cwd(), join(outDir, 'states.json'), JSON.stringify(report, null, 2));
     return report;
   };
 
@@ -2150,13 +2152,13 @@ export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', 
   const priorPath = join(outDir, 'states.json');
   let prior = null;
   if (!relearn && existsSync(priorPath)) {
-    try { prior = JSON.parse(readFileSync(priorPath, 'utf8')); } catch {}
+    try { prior = JSON.parse(readOwn(process.cwd(), priorPath)); } catch {}
     if (prior && (prior.app !== appUrl || prior.format !== FORMAT)) { log(`  earlier exploration in ${outDir} is ${prior.app !== appUrl ? `of another app (${prior.app})` : 'from an older engine'}: learning from scratch`); prior = null; }
   }
   if (prior) {
     const t = Date.now();
     log(`replay ${prior.states.length} saved states of ${prior.routes.length} routes`);
-    const shots = new Map(prior.states.map((s) => { try { return [s.id, readFileSync(join(outDir, `${s.id}.png`))]; } catch { return [s.id, null]; } }));
+    const shots = new Map(prior.states.map((s) => { try { return [s.id, readFileSync(ownPlace(process.cwd(), join(outDir, `${s.id}.png`)))]; } catch { return [s.id, null]; } }));
     renderer.indexCode = true;
     // (A replay that fails sends its route back to be learned.)
     const failed = (e) => ({ crashed: true, errors: [String(e?.message ?? e)], blocks: new Set(), functions: new Set(), code: new Set(), thrown: [], links: [] });
@@ -2214,7 +2216,7 @@ export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', 
         const s = prior.states[i], m = replays[i];
         const id = String(states.length).padStart(3, '0');
         const shot = shots.get(s.id);
-        if (shot) writeFileSync(join(outDir, `${id}.png`), shot);
+        if (shot) writeProject(process.cwd(), join(outDir, `${id}.png`), shot);
         const [cov, sigs] = s.threw ? [coveredThrew, signaturesThrew] : [covered, signatures];
         m.blocks.forEach((b) => cov.add(b));
         sigs.add(m.signature);
@@ -2320,7 +2322,7 @@ export async function explore(appUrl, { maxRoutes = 12, outDir = 'out/explore', 
       }
     }
     for (const r of notApp) { queue.splice(queue.indexOf(r), 1); log(`route ${r}: runs none of the app's scripts, not explored`); }
-    const snapshot = (name, extra) => { const report = flush(); writeFileSync(join(outDir, name), JSON.stringify({ ...report, pass0: { ...extra, sinceStart: Math.round((Date.now() - started) / 1000) } }, null, 2)); };
+    const snapshot = (name, extra) => { const report = flush(); writeProject(process.cwd(), join(outDir, name), JSON.stringify({ ...report, pass0: { ...extra, sinceStart: Math.round((Date.now() - started) / 1000) } }, null, 2)); };
     snapshot('states-pass0.json', { seconds: Math.round((Date.now() - t) / 1000) });
     log(`pass 0: ${based.size} routes, a base render each signed out and in: ${states.length - n0} states kept, ${renderer.stats.renders - r0} renders (${(renderer.stats.checks ?? 0) - k0} of them checks of a swap), ${Math.round((Date.now() - t) / 1000)} s (${Math.round((Date.now() - started) / 1000)} s since the run started); states-pass0.json written. ${needs.length} route passes to learn`);
     // Step 2: those learned, each search capped at PASS0_LEARN_RENDERS renders

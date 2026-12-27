@@ -5,6 +5,7 @@ import { resolveAi, childEnv, parseAiFlag, AiError, ORDER_TEXT } from './resolve
 import { getPolicy, effectivePolicy, describeSources } from './policy.js';
 import { loadConfig, aiPolicy } from '#config';
 import { Cloud, cloudConfig } from '../cloud.js';
+import { agentNeedsYes } from '#review/src/model/agents.js';
 
 export { AiError, parseAiFlag, ORDER_TEXT, describeSources };
 
@@ -25,11 +26,13 @@ export function rulesFor({ root = process.cwd(), env = process.env, org = null }
 }
 
 /** { source, agent?, endpoint?, label, why, skipped, env, policy, org } — throws AiError (exit 2). */
-export async function aiFor({ root = process.cwd(), env = process.env, flag = null, interactive = false, ask, agents, cloud = cloudClient(env), policy } = {}) {
+export async function aiFor({ root = process.cwd(), env = process.env, flag = null, typed = true, interactive = false, ask, agents, cloud = cloudClient(env), policy } = {}) {
   const org = policy !== undefined ? policy : await getPolicy(cloud, { env });
   const { config, policy: rules } = rulesFor({ root, env, org });
   const list = agents ?? detectAgents(defaultDetectDeps(env));
-  const r = await resolveAi({ flag: typeof flag === 'string' ? parseAiFlag(flag) : flag, config: config.effective.ai ?? {}, agents: list, env, policy: rules, loggedIn: !!cloud, interactive, ask });
+  const r = await resolveAi({ flag: typeof flag === 'string' ? parseAiFlag(flag) : flag, typed, config: config.effective.ai ?? {}, agents: list, env, policy: rules, loggedIn: !!cloud, interactive, ask });
+  const why = r.source === 'agent' && agentNeedsYes(r.agent, root);
+  if (why) throw new AiError(why);
   return { ...r, env: childEnv(r, cloud?.key, rules), policy: org, rules };
 }
 

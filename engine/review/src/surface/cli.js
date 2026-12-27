@@ -7,6 +7,7 @@
 //   wrkr-review context --json       the context pack only, for an agent that brings its own model
 //   wrkr-review explain|apply <result.json> <finding-id>
 //   wrkr-review mcp                  MCP server over stdio
+import { newFiles, writeProject } from '../../../project.js';
 import { applyAiPolicy, allows, requireAllowed } from '../model/ai-policy.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,7 +17,6 @@ import { loadConfig } from '../config/config.js';
 import { repoRoot, defaultBase, revParse, git } from '../source/git.js';
 import { toSarif, toText, summaryMarkdown } from '../report/output.js';
 import { toReport } from '../report/v1.js';
-import { loadEnv } from '../config/env.js';
 import { applySettings } from '../config/settings.js';
 import { aiSource, closeAgent } from '../model/llm.js';
 
@@ -65,6 +65,8 @@ export async function runReview(args, { log = (m) => process.stderr.write(m + '\
   }
   if (!title && head !== 'WORKTREE') title = (git(root, ['log', '-1', '--format=%s', head], { allowFail: true }) || '').trim();
   log(`wrkr-review ${VERSION}: ${base}..${head === 'WORKTREE' ? 'working tree' : head}`);
+  const unseen = args.pr || args.head ? '' : newFiles(root);
+  if (unseen) log(unseen);
 
   // Only what the AI policy allows stays in the environment (WRKR_AI_ALLOW / WRKR_AI_AGENTS from the wrkr CLI).
   if (!args.noLlm) applyAiPolicy(process.env);
@@ -81,6 +83,7 @@ export async function runReview(args, { log = (m) => process.stderr.write(m + '\
   // --only-lines <file.json> ({ "path": [newLine, ...] }): review only those lines (incremental re-review of new commits).
   const onlyLines = args.onlyLines ? new Map(Object.entries(JSON.parse(fs.readFileSync(args.onlyLines, 'utf8'))).map(([p, ls]) => [p, new Set(ls.map(Number))])) : null;
   const r = await review({ root, base, head, title, body, prNumber: args.pr ? String(args.pr) : null, config: cfg, noLlm, exactBase: !!args.exactBase, includePacks: !!args.includePacks, verify: !!args.verify, models: pickModels(args), ...(onlyLines ? { onlyLines } : {}) });
+  if (unseen) r.new_files = unseen;
   if (onlyLines) r.incremental = { files: onlyLines.size, lines: [...onlyLines.values()].reduce((n, s) => n + s.size, 0) };
   return r;
 }
@@ -98,9 +101,9 @@ function ghJSON(root, args) {
 }
 
 function writeOutputs(r, a) {
-  if (a.out) fs.writeFileSync(a.out, JSON.stringify(a.legacyJson ? r : toReport(r), null, 2));
-  if (a.sarif) fs.writeFileSync(a.sarif, JSON.stringify(toSarif(r), null, 2));
-  if (a.md) fs.writeFileSync(a.md, summaryMarkdown(r, { inline: false }));
+  if (a.out) writeProject(process.cwd(), a.out, JSON.stringify(a.legacyJson ? r : toReport(r), null, 2));
+  if (a.sarif) writeProject(process.cwd(), a.sarif, JSON.stringify(toSarif(r), null, 2));
+  if (a.md) writeProject(process.cwd(), a.md, summaryMarkdown(r, { inline: false }));
 }
 
 const HELP = `wrkr-review ${VERSION} — AI code review with blast radius and bloat detection
@@ -151,7 +154,6 @@ Who runs the AI (first match wins):
 Git host (pr): WRKR_GIT_TOKEN, or the host's own CI token; WRKR_GIT_HOST, WRKR_GIT_URL (self-managed servers), WRKR_GIT_REPO, WRKR_PR.`;
 
 export async function main(argv = process.argv.slice(2)) {
-  loadEnv();
   applySettings();
   const a = parseArgs(argv);
   const cmd = a._[0] || 'review';

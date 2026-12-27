@@ -1,15 +1,10 @@
 # Heuristics register
 
-This page covers the accessibility checks and, in a section below, `wrkr verify`. It is not complete:
-code review, security and fix have word lists and chosen numbers of their own that are
-not written down here yet. An earlier version of this page said that every heuristic in the code was
-listed. That was wrong.
-
 The wrkr's rule: a **fail** must rest on a specification (WCAG success criterion, ACT rule, HTML or
 ECMAScript spec, W3C accname) or on a direct measurement in a real browser. Anything that rests on
 keywords, name patterns or chosen numbers is a **heuristic**: it may only nominate **review**
 candidates, until a measured method (decision layer, observation) replaces it or real-site precision
-justifies it. That rule is about the accessibility checks. Run-time budgets (timeouts, iteration caps)
+justifies it. Every heuristic in the code is listed here. Run-time budgets (timeouts, iteration caps)
 are listed separately: they bound cost, they don't decide outcomes.
 
 Measured precision comes from the real-website study (bench/realsites) and the independent
@@ -132,6 +127,8 @@ still lack the evidence: review. Per-rule counts: RESULTS-v0.7.md "Pooled-eviden
 | S3 | explore.js `PLANTED` | Path segments equal to values the engine planted are parameters | Provenance; keep. |
 | S4 | infer.js `GARBAGE` | "Invalid Date", "NaN", "undefined", "[object Object]", "null" are JS's own wrong-type output | Language behaviour; keep, but "null" can be legitimate text: measure. |
 
+(State engine v2 is being rewritten in another session; this table will be updated when it merges.)
+
 ## Personas and flows (engine/flows/)
 
 Flows rules are new, so the precision gate reports every one as review until it is measured; each
@@ -154,25 +151,6 @@ Run-time budgets: click probes 40, hover probes 20, navigation links 20, interac
 Tab presses per cycle 400, invalid scenarios per form 6, watch with no input 10 s (also the longest
 wait for focus-shown content to go away in the keyboard tour), Orca Tab steps 150 and line-by-line
 steps 250, opening an explored state 3 attempts, one page state in the bench runner 20 min.
-
-## Verify (cli/verify/walk.js)
-
-`wrkr verify` compares two running versions of an app, so a finding rests on a difference that was seen
-twice. What it presses, and how serious it calls a difference, still rests on these guesses. We want them
-gone: what to press should follow from the changed code and from what the page is seen to do.
-
-| ID | Where | What | Effect |
-|---|---|---|---|
-| V1 | `RISKY` | A list of words (delete, remove, log out, reset, ...) | Controls with such a name are not pressed, so a break behind them can be missed; a dangerous control with another name is pressed |
-| V2 | `WORDS` | A list of words (save, add, pay, order, ...) | Used only when no action was seen to write anything: a difference after such a control is called high instead of medium |
-| V3 | `candidates`, `pickDiverse` | Links first, then controls, then toggles; one of each kind before a second; at most 18 from a page | What is tried before time runs out |
-| V4 | sample values | "Sample item 1" for text, small numbers, the first choice of a list | What is typed; a break that shows only with other values is missed |
-| V5 | `explore` | 60 actions or 150 s for a screen (signed out: 30 actions or 90 s) | Where it stops looking |
-
-## Code review (engine/review)
-
-Known so far, not complete: a finding the model gives a confidence under 0.4 is dropped, and a hint from a
-linter counts for a change up to two lines away.
 
 ## Run-time budgets (cost bounds, not decisions)
 

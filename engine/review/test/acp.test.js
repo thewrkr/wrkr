@@ -48,7 +48,7 @@ test('ACP client: edits and commands are refused, reads stay inside the repo', a
   const logf = path.join(os.tmpdir(), `fake-acp-${process.pid}-perm.jsonl`);
   fs.rmSync(logf, { force: true });
   process.env.FAKE_MODE = 'perm'; process.env.FAKE_LOG = logf;
-  const a = new AcpAgent({ id: 'fake', label: 'Fake agent', cmd: [process.execPath, FAKE], env: {} }, { cwd: repo, timeoutMs: 20000 });
+  const a = new AcpAgent({ id: 'custom', label: 'Fake agent', cmd: [process.execPath, FAKE], env: {} }, { cwd: repo, timeoutMs: 20000 });
   try {
     const r = await a.prompt('Answer with exactly one JSON object. It must match this JSON Schema:\n{"type":"object","required":["ok"],"properties":{"ok":{"type":"boolean"}}}');
     assert.deepEqual(JSON.parse(r.text), { ok: false });
@@ -58,7 +58,27 @@ test('ACP client: edits and commands are refused, reads stay inside the repo', a
   assert.equal(p.edit.optionId, 'no', 'edit permission is rejected');
   assert.equal(p.read.optionId, 'yes', 'read permission is allowed');
   assert.equal(p.inside, true, 'a file inside the repo can be read');
-  assert.match(p.outside, /inside the repository/, 'a file outside the repo cannot be read');
+  assert.match(p.outside, /cannot be read: it is not there, or is not among the files git had/, 'a file outside the repo cannot be read');
+});
+
+test('yes only to a request that says it reads and names where, in the project: a folder beside it is outside, also behind a link', async () => {
+  const repo = makeRepo(BASE, HEAD), beside = `${repo}-private`, logf = path.join(os.tmpdir(), `fake-acp-${process.pid}-beside.jsonl`);
+  fs.mkdirSync(beside); fs.writeFileSync(path.join(beside, 'x.txt'), 'private');
+  fs.symlinkSync(beside, path.join(repo, 'link'), 'junction');
+  fs.rmSync(logf, { force: true });
+  const asked = [path.join(beside, 'x.txt'), 'link/x.txt', 'a.py'];
+  const at = (...p) => ({ locations: p.map((x) => ({ path: x })) });
+  const asks = [[{ kind: 'read', ...at('a.py') }, 'yes'], [{ kind: 'search', ...at(repo) }, 'yes'], [{ title: 'mcp__wrkr-graph__callers' }, 'yes'],
+    [{ kind: 'read', ...at(asked[0]) }, 'no'], [{ kind: 'read', ...at('a.py', 'link/x.txt') }, 'no'], [{ kind: 'search', title: 'grep x' }, 'no'],
+    [{ title: 'list, view and read', ...at('a.py') }, 'no'], [{ kind: 'execute', title: 'cat a.py', ...at('a.py') }, 'no'], [{ kind: 'execute', title: 'mcp__wrkr-graph__callers; whoami' }, 'no']];
+  Object.assign(process.env, { FAKE_MODE: 'perm', FAKE_LOG: logf, FAKE_READ: asked.join('|'), FAKE_ASK: JSON.stringify(asks.map(([t]) => t)) });
+  const a = new AcpAgent({ id: 'custom', label: 'Fake agent', cmd: [process.execPath, FAKE], env: {} }, { cwd: repo, timeoutMs: 20000 });
+  try { await a.prompt('hello'); } finally { a.close(); for (const k of ['FAKE_MODE', 'FAKE_LOG', 'FAKE_READ', 'FAKE_ASK']) delete process.env[k]; fs.unlinkSync(path.join(repo, 'link')); fs.rmSync(beside, { recursive: true }); }
+  const said = fs.readFileSync(logf, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(said.filter((l) => l.answer).map((l) => l.answer), asks.map(([, a]) => a));
+  const got = said.filter((l) => 'got' in l).map((l) => l.got);
+  assert.deepEqual(got.slice(0, 2), [null, null]);
+  assert.match(got[2], /def total/);
 });
 
 test('review --agent runs the AI on the agent: findings, $0 cost, "paid by your plan"', () => {
@@ -106,7 +126,14 @@ test('an agent that is not signed in gives one plain instruction, not a stack tr
 });
 
 test('setup --use saves the choice outside the repo; ai shows it in one line', () => {
+  // a made-up Claude Code, signed in: the real one is not on every computer
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'wrkr-bin-')), win = process.platform === 'win32';
+  fs.writeFileSync(path.join(bin, 'in.mjs'), 'console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai" }));');
+  const start = `"${process.execPath}" "${path.join(bin, 'in.mjs')}"`;
+  fs.writeFileSync(path.join(bin, win ? 'claude.cmd' : 'claude'), win ? `@${start}` : `#!/bin/sh\nexec ${start}\n`, { mode: 0o755 });
   const env = cleanEnv({});
+  const name = Object.keys(env).find((k) => k.toLowerCase() === 'path');
+  env[name] = `${bin}${path.delimiter}${env[name]}`;
   const s = run(['setup', '--use', 'none'], env, os.tmpdir());
   assert.equal(s.code, 0, s.err);
   assert.match(s.out, /Who should run the AI/);

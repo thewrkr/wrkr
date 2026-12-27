@@ -9,7 +9,8 @@ import { makeTools, resources, defaultDeps } from './mcp-tools.js';
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 export const INSTRUCTIONS = `The wrkr checks software the way a careful reviewer would, with evidence. One loop for agents:
-call check_change after editing, fix what it finds, call it again until it says clean.
+call check_change after editing, fix what it finds, call it again until it finds nothing. It does not look at new files:
+git add those that belong to the change, never one with secrets, and leave the others; they do not keep you from being done.
 - check_change (path, base or pr): review + security on the change; findings with file, line, severity, how checked, fix
 - review_change / scan_security: one of the two alone
 - check_accessibility (url or app folder): WCAG 2.2 failures, each with an id

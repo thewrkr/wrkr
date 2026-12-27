@@ -2,8 +2,9 @@
 // library, its i18n function and locale files, how it writes aria-label, its
 // colour tokens, a visually-hidden class. Deterministic (sorted, bounded), so
 // the text is byte-identical run to run and stays in the prompt cache.
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { filesForAI, projectFile, readProject } from '../../engine/project.js';
 
 const LIBS = ['@mui/material', '@material-ui/core', 'react-admin', 'antd', '@chakra-ui/react', '@mantine/core', 'react-bootstrap', 'bootstrap', 'vuetify', 'element-plus', 'quasar', '@angular/material', 'primeng', 'primevue', 'svelte-material-ui', 'flowbite', '@headlessui/react', '@radix-ui/react-dialog', 'tailwindcss', 'styled-components', '@emotion/react', '@fortawesome/fontawesome-svg-core', 'react-icons', 'lucide-react'];
 
@@ -17,22 +18,23 @@ const I18N = [
   { name: 'lingui', fn: 't`…` / <Trans>', re: /\bt`|<Trans\b/g, dep: /@lingui/ },
 ];
 
-function walkJson(root, dir, out, depth = 0) {
+function walkJson(root, dir, out, depth = 0, forAI = filesForAI(root)) {
   if (depth > 5 || out.length > 20) return;
   let names;
   try { names = readdirSync(dir); } catch { return; }
   for (const n of names.sort()) {
     if (/^(node_modules|\.git|dist|build|out|coverage|\.wrkr|wrkr-fix)$/.test(n)) continue;
     const p = join(dir, n);
+    if (!projectFile(root, p)) continue;
     let st;
     try { st = statSync(p); } catch { continue; }
-    if (st.isDirectory()) walkJson(root, p, out, depth + 1);
-    else if (/\.(json|ya?ml)$/.test(n) && /(locale|i18n|lang|translation|messages)/i.test(relative(root, p))) out.push(relative(root, p).replace(/\\/g, '/'));
+    if (st.isDirectory()) walkJson(root, p, out, depth + 1, forAI);
+    else if (/\.(json|ya?ml)$/.test(n) && /(locale|i18n|lang|translation|messages)/i.test(relative(root, p)) && forAI.file(p)) out.push(relative(root, p).replace(/\\/g, '/'));
   }
 }
 
 export function conventions(root, ctx) {
-  const pkg = existsSync(join(root, 'package.json')) ? JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) : {};
+  const pkg = existsSync(join(root, 'package.json')) ? JSON.parse(readProject(root, 'package.json')) : {};
   const deps = { ...pkg.dependencies, ...pkg.devDependencies };
   const libraries = LIBS.filter((l) => deps[l]);
   const files = ctx.index.files;
